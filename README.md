@@ -1,120 +1,143 @@
 # esp-open-radio
 
-An open Bluetooth LE controller for the **ESP32-C3 and ESP32-S3**. The
-[radio register reference](docs/open-phy-register-map.md) also covers the **ESP32-C5, C6 and S31**.
+**An open Bluetooth LE controller for ESP chips.**
 
-[`blecore`](components/blecore) replaces Espressif's `libbtdm_app` controller. It schedules radio events,
-selects channels and handles retransmissions and encryption. The host talks to it over HCI through
-the [NimBLE adapter](components/blecore_nimble) in C or the [TrouBLE adapter](components/blecore_bthci)
-in Rust. RF calibration and baseband setup still use Espressif's `libphy` and `libbtbb`.
+Espressif's BLE controller is a closed binary. This replaces it with open code that drives the radio registers
+directly. It works with NimBLE in C and TrouBLE in Rust.
 
-[Where to make changes](#where-to-make-changes) · [Build and test](#build-and-test) · [Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Measurement log](docs/measured-behaviour.md)
+Written by [Ahnaf Shahriar](https://github.com/ShahriarAhnaf) at [Simantic](https://simantic.com).
 
-## What works on each chip
+![On the ESP32-C3 and S3, blecore replaces libbtdm_app between the NimBLE host and the radio. Espressif’s libphy still handles RF calibration.](docs/assets/stack-comparison.svg)
 
-The controller supports one connection on the LE 1M PHY. **Yes** marks a result measured with
-`blecore` on a board. **Experiment** marks a result from separate firmware driving the radio directly.
-**No** means we have no working result for that combination.
+[Architecture diagrams](docs/visuals/) · [Eight-page overview (PDF)](docs/visuals/esp-open-radio.pdf)
 
-| Feature | ESP32-C3 | ESP32-S3 | ESP32-C5 | ESP32-C6 | ESP32-S31 |
+## Table for what works
+
+Every cell is a result on a real board. Nothing here comes from a simulator.
+
+| | ESP32-C3 | ESP32-S3 | ESP32-C5 | ESP32-C6 | ESP32-S31 |
 |---|---|---|---|---|---|
-| Radio registers | [C3 map](docs/open-phy-register-map.md#4-esp32-c3) | [S3 map](docs/open-phy-register-map.md#5-esp32-s3) | [C5 map](docs/open-phy-register-map.md#7-esp32-c5) | [C6 map](docs/open-phy-register-map.md#6-esp32-c6) | [S31 map](docs/open-phy-register-map.md#8-esp32-s31) |
-| Advertising | **yes** | **yes** | experiment | [experiment](experiments/c6adv) | [experiment](experiments/s31conn) |
+| Radio registers mapped | yes | yes | yes | yes | yes |
+| Advertising from our own code | **yes** | **yes** | experiment | experiment | experiment |
 | Answers scan requests | **yes** | **yes** | experiment | not run | experiment |
-| Holds a connection | **yes** | **yes**, [30 min idle](docs/reference/e222-s3-mac-30min.txt) | [experiment](docs/reference/e220-c5-probes.txt), 200 events per run | no | [experiment](docs/reference/e235-s31-connection.txt), 5 min |
+| Holds a connection | **yes** | **yes**, 30 minutes | experiment, 200 events | no | experiment, 5 minutes |
 | NimBLE host, GATT reads | **yes** | **yes** | no | no | no |
 | Pairing and encryption | **yes** | **yes** | no | no | no |
-| iPhone connect and read | **yes**, 6/6 on a test build | connects and reads | no | no | no |
-| Mac connect and read | **yes**, 10/10 | **yes**, 23/23 | radio only | no | experimental GATT |
-| Central role, one link | **yes**, 56/56 | link layer only | no | no | no |
+| Works with an iPhone | **yes**, 6 of 6 | connects and reads | no | no | no |
+| Works with a Mac | **yes**, 10 of 10 | **yes**, 23 of 23 | radio only | no | radio and GATT |
+| Central role, one link | **yes**, 56 of 56 | link layer only | no | no | no |
 
-The C3 and S3 share a Bluetooth event engine. The C5, C6 and S31 use a different core
-(`libble_app` in ESP-IDF) and need a new radio driver. The C5 is the first target.
-See the [chip comparison](docs/chips.md), [test matrix](docs/test-matrix.md) and [milestones](https://github.com/simantic-dev/esp-open-radio/milestones).
+**Yes** means the controller in `components/blecore`. **Experiment** means our own register writes put it on air, without the full controller.
+Evidence for each: [`docs/status.md`](docs/status.md), [`docs/test-matrix.md`](docs/test-matrix.md) and [`docs/chips.md`](docs/chips.md).
 
-### Known issues
+**Known bugs on boards**
 
-- Connections using channel selection algorithm 1 (CSA #1) usually get no response [#142](https://github.com/simantic-dev/esp-open-radio/issues/142).
-- At a 30 ms interval the S3 failed to connect on the first attempt in 2 of 47 short runs [#94](https://github.com/simantic-dev/esp-open-radio/issues/94).
-- An interval update from 500 ms to 10 ms can drop the link [#96](https://github.com/simantic-dev/esp-open-radio/issues/96).
-- The C3 hung on 3 of 28 warm resets [#99](https://github.com/simantic-dev/esp-open-radio/issues/99).
-- With `blecore` on both ends, about 3 in 15 links failed [#21](https://github.com/simantic-dev/esp-open-radio/issues/21).
+- Centrals that use the older channel hopping (CSA#1, before Bluetooth 5) mostly get no answer (#142).
+- The S3 fails to start some links: 2 of 47 at 30 ms, was 28% (#94).
+- The link is lost on an interval update from 500 ms to 10 ms (#96).
+- The C3 sometimes hangs at boot after a warm reset: 3 of 28 (#99).
+- With our controller on both ends, about 3 links in 15 fail (#21).
+- Seen once each on the C3: new data sent under an old sequence number (#95), and an encryption failure in 20 runs whose cause is unknown (E143).
 
-[Detailed status](docs/status.md) covers the remaining failures, including [sequence number reuse](https://github.com/simantic-dev/esp-open-radio/issues/95)
-and an unexplained encryption failure in E143. Android remains untested. LE 2M, LE Coded,
-extended advertising, multiple links and sleep between events are [not implemented](docs/status.md#not-implemented).
+**Not yet:** 2M and Coded PHY, extended advertising, several links, sleep, Android testing. Full list: [`docs/status.md`](docs/status.md#not-implemented).
 
-## Where to make changes
+Full status and measurements: [`docs/status.md`](docs/status.md).
 
-| Area | Source |
-| --- | --- |
-| Host commands and events | [HCI interface](components/blecore/include/blecore_hci.h), [command handling](components/blecore/hci.c) |
-| Radio scheduling | [Controller task](components/blecore/ctrl.c), [timebase](components/blecore/timebase.c) |
-| Advertising and scanning | [adv.c](components/blecore/adv.c), [scan.c](components/blecore/scan.c) |
-| Connection events | [Peripheral](components/blecore/conn.c), [central](components/blecore/master.c), [encryption](components/blecore/crypto.c) |
-| Hardware setup | [Clocks and power](components/blecore/bringup.c), [core setup](components/blecore/core.c), [registers](components/blecore/blecore_regs.h), [exchange memory](components/blecore/em.c) |
+## Two chip families
 
-For a new register or sequence, start with the [register reference](docs/open-phy-register-map.md)
-and check the experiment cited there. The [C5, C6 and S31 notes](docs/provenance-gen2.md) link
-individual findings to the tools and raw measurements behind them. See also the [architecture diagrams](docs/visuals/).
+ESP chips carry one of two Bluetooth LE cores. They are different hardware with different registers, so each family
+needs its own radio driver; the layers above it (control procedures, encryption, HCI, host adapters) are shared.
 
-## Build and test
+| Family | Espressif library | Chips | What exists here |
+|---|---|---|---|
+| 1 | `libbtdm_app` | **ESP32-C3**, **ESP32-S3** | **A working controller** on the C3 and S3 (peripheral, and central for one link). |
+| 2 | `libble_app` | **ESP32-C5**, **C6**, **S31** | **Register references and radio experiments, no controller yet.** See below. |
 
-Run the [host tests](tests/host) from the repository root with Bash, a C compiler and Python 3.
-These tests need no board or ESP-IDF installation.
+Family 2, chip by chip:
 
-```sh
-tests/host/run.sh
-```
+| Chip | Measured on a board | Read it |
+|---|---|---|
+| ESP32-C5 | Advertising, receiving, scannable advertising and the radio side of a connection (200 of 200 events against a Mac), all from our own register writes (E216 to E220) | [section 7](docs/open-phy-register-map.md#7-esp32-c5) |
+| ESP32-C6 | Bluetooth register block mapped and compared with the C5; advertising firmware in [`experiments/c6adv`](experiments/c6adv) | [section 6](docs/open-phy-register-map.md#6-esp32-c6) |
+| ESP32-S31 | Radio and Bluetooth register blocks mapped; advertising and a held connection from our own register writes in [`experiments/s31conn`](experiments/s31conn) | [section 8](docs/open-phy-register-map.md#8-esp32-s31) |
 
-To build the NimBLE peripheral with **ESP-IDF v5.4.4** and check that no vendor controller code
-was linked, run the following from the repository root. Use `esp32s3` for an S3.
+All five chips are in one register reference, [`docs/open-phy-register-map.md`](docs/open-phy-register-map.md); the PDF is on the
+[releases page](https://github.com/simantic-dev/esp-open-radio/releases), and `tools/datasheet.sh` builds it.
+The next step for family 2 is a radio driver for its core under the existing upper layers, C5 first.
+
+### Not planned
+
+All projects need focus we are focused on the BLE link layer for a small amount of chips right now:
+
+- **Other chips:** the original ESP32, C2, H2, H4, C61 and H21. P4 and S2 have no Bluetooth radio.
+- **Bluetooth Classic** (original ESP32 and S31 only): a separate link layer.
+- **WIFI** : There is significant overlap in the radio module that can help both, however we will refrain until BLE and Bluetooth is done for this.
+- **Open PHY:** replacing Espressif's `libphy` and its RF calibration. The register reference is published, the replacement is not planned.
+- **LE Audio, direction finding and channel sounding.**
+
+If you want to take one on, open an issue and say so.
+
+How each family-2 fact was learned: [`docs/provenance-gen2.md`](docs/provenance-gen2.md). Chip details: [`docs/chips.md`](docs/chips.md).
+Plan: the [milestones](https://github.com/simantic-dev/esp-open-radio/milestones).
+
+## Try it
+
+ESP32-C3 devkit, ESP-IDF v5.4:
 
 ```sh
 cd examples/nimble-peripheral
-idf.py set-target esp32c3
-idf.py build
-../../tools/verify_no_bt_link.sh build/nimble-peripheral.map
+idf.py set-target esp32c3 build flash monitor
 ```
 
-See [examples](examples/README.md) for flashing instructions and expected results.
-[Releases](https://github.com/simantic-dev/esp-open-radio/releases) include firmware images and the
-register reference PDF. [`tools/datasheet.sh`](tools/datasheet.sh) builds the PDF from source.
+It advertises as `OPENBLE-NIMBLE`. Connect with nRF Connect or a phone.
 
-## Contributing
+`examples/trouble-peripheral` is the same on the Rust host [TrouBLE](https://github.com/embassy-rs/trouble), through the bt-hci
+adapter in `components/blecore_bthci` (needs stable Rust with `riscv32imc-unknown-none-elf`). It advertises as `TrouBLE`.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing the controller. We use the Bluetooth
-specification, public documentation and measurements on our boards, including traces of register
-accesses by Espressif's controller. Do not copy vendor controller code, binaries or disassembly into
-the project or use simulator model source to infer register behaviour.
+## Where things are
 
-- **Fix a bug.** Pick a [good first issue](https://github.com/simantic-dev/esp-open-radio/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
-  or [open bug](https://github.com/simantic-dev/esp-open-radio/issues?q=is%3Aissue+is%3Aopen+label%3Abug).
-  Comment before starting and add a regression test. For a fix listed in `KNOWN` in
-  [`sim_faults.py`](tools/sim_faults.py), remove that entry in the same PR.
-- **Test a second board or phone.** Follow the [phone test sheet](docs/test-matrix.md#phone-test-sheet)
-  and file a [hardware test report](https://github.com/simantic-dev/esp-open-radio/issues/new?template=hardware-test-report.md).
-  Include the board revision, firmware commit, peer and pass/fail counts.
-- **Document hardware behaviour.** Use the [measurement firmware](fw/README.md) or a focused
-  [experiment](experiments/README.md). Record the setup, control run, observations and inferences
-  separately in the [measurement log](docs/measured-behaviour.md). Attach captures or RF measurements
-  to a [measurement report](https://github.com/simantic-dev/esp-open-radio/issues/new?template=measurement-report.md).
+| Folder | What it is |
+|---|---|
+| [`components/blecore`](components/blecore) | **The controller.** This is the product. |
+| [`components/blecore_nimble`](components/blecore_nimble), [`components/blecore_bthci`](components/blecore_bthci) | Adapters that put a host stack on top of it |
+| [`examples/`](examples) | **Apps to flash.** Start with `nimble-peripheral`. |
+| [`docs/`](docs/README.md) | How it works, what works, and the register reference |
+| [`tests/`](tests), [`fw/`](fw/README.md) | Host tests, the on-chip self-test and the measurement firmware |
+| [`tools/`](tools) | Sniffer, capture, simulator and analysis scripts |
+| [`experiments/`](experiments/README.md) | The lab notebook: one-off firmware written to answer one question each. Not the product. |
 
-[Simulator CI](docs/simulator.md) checks for regressions under packet loss, corruption and clock drift.
-Claims about silicon require a board result. See [small tasks](docs/good-first-issues.md) and
-[help wanted](https://github.com/simantic-dev/esp-open-radio/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) for other ways to contribute.
+## Contribute
 
-## Scope
+Everything here is open to work on, and small fixes are welcome.
 
-We're focused on the BLE link layer for the five chips above. We have no current plans for
-Bluetooth Classic, LE Audio, direction finding, channel sounding or replacing `libphy`. Wi-Fi
-shares some radio hardware, but a Wi-Fi driver and coexistence are outside the current scope.
-See [chip coverage](docs/chips.md) for other models, including the original ESP32.
+| You have | Start here |
+|---|---|
+| No hardware | `tests/host/run.sh` runs the host tests on a laptop. CI runs the firmware in a simulator with packet loss, corruption and clock drift, so a pull request is tested without a board. |
+| An ESP32-C3 or ESP32-S3 | Flash `examples/nimble-peripheral`, connect a phone, and file a `measurement-report` issue with what you saw. A second board is the most useful data this project can get. |
+| A sniffer or RF test equipment | Captures and RF measurements: we do not have a spectrum analyser in our lab yet. |
 
-## Author and citation
+Where the work is:
 
-Designed, measured and written by **Ahnaf Shahriar** ([@ShahriarAhnaf](https://github.com/ShahriarAhnaf)), co-founder at [Simantic](https://simantic.com).
+- [`good first issue`](https://github.com/simantic-dev/esp-open-radio/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22): small, self-contained, with a test that shows when it is fixed.
+- [`help wanted`](https://github.com/simantic-dev/esp-open-radio/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and [`bug`](https://github.com/simantic-dev/esp-open-radio/issues?q=is%3Aissue+is%3Aopen+label%3Abug): larger pieces and known bugs.
+- [`docs/good-first-issues.md`](docs/good-first-issues.md): things to try that need no issue.
+- The [milestones](https://github.com/simantic-dev/esp-open-radio/milestones): the plan, chip by chip.
 
-Shahriar, A. (2026). esp-open-radio: an open Bluetooth LE controller and radio register reference for ESP chips (Version 0.1.0) [Computer software]. https://github.com/simantic-dev/esp-open-radio
+To fix a known bug, fix it and delete its line from `KNOWN` in `tools/sim_faults.py`; CI shows whether it is gone.
+Say on the issue that you are taking it, so two people do not do the same work.
 
-[Citation metadata](CITATION.cff) · [MIT license](LICENSE). Espressif's [Heart Rate example](examples/blehr) retains its Apache-2.0 license.
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first: do not copy Espressif's code or binaries into it.
+
+## Disclosure
+
+No vendor code is copied into this project. The hardware set-up writes were found by tracing Espressif's controller on the chip; [`CONTRIBUTING.md`](CONTRIBUTING.md) says exactly what was done. The goal is PHY and link-layer compliance. Anyone with an ESP32 and a debugger can repeat the measurements and help. If you have a spectrum analyser or other RF test equipment, please contribute: we do not have that in our lab yet.
+
+## Author
+
+Designed, measured and written by **Ahnaf Shahriar** ([@ShahriarAhnaf](https://github.com/ShahriarAhnaf)), Co-founder at [Simantic](https://simantic.com).
+
+
+To cite this work, use [`CITATION.cff`](CITATION.cff) or GitHub's "Cite this repository" button.
+
+MIT licensed, see [`LICENSE`](LICENSE). `examples/blehr` is Espressif's example and stays Apache-2.0.
+
