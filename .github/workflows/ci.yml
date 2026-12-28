@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Host tests for every change; where the simulator credentials are available, the images are built once and two jobs
+# Where the simulator credentials are available, the images are built once and two jobs
 # use them side by side: the fault cases (tools/sim_faults.py) and the tables (conformance, fault matrix, link layer brute
 # force, Wi-Fi). All of them gate: a row passes, or docs/simulator.md lists it as not running yet (tools/sim_split.py).
 # Needs the repository secrets SIM_EMAIL and SIM_API_KEY. GitHub does not give secrets to pull requests from forks: a
@@ -9,7 +9,17 @@ name: CI
 on:
   push:
     branches: [main, "sim/**"]
+    paths: &ci_paths
+      - '**'
+      - '!**/*.md'
+      - '!docs/**/*.svg'
+      - '!docs/**/*.png'
+      - '!docs/**/*.pdf'
+      # The simulator gate and coverage tools read these tables.
+      - 'docs/simulator.md'
+      - 'docs/chips/*-requirements.md'
   pull_request:
+    paths: *ci_paths
 
 permissions:
   contents: read
