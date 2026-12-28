@@ -14,6 +14,10 @@ Start with the first five. Everything else is reference or record.
 | [`test-matrix.md`](test-matrix.md) | What the simulator covers, what boards cover, and a phone test sheet you can run |
 | [`good-first-issues.md`](good-first-issues.md) | Small places to start |
 
+## Diagrams and measurements
+
+[See the controller diagrams and eight-page overview](visuals/), including the C3 event scheduler and the C5 radio experiment.
+
 ## Reference
 
 | Document | What it is |

@@ -34,9 +34,10 @@ air and exactly when. On almost every chip it is closed firmware. That is what
 we are replacing.
 
 **HCI** is the byte protocol between them, standardised by the Bluetooth
-specification. Once we present a correct HCI face, an unmodified open-source
-host runs on top of us unchanged. That is milestone M6, and it is the point of
-the whole exercise.
+specification. NimBLE uses our transport adapter and TrouBLE uses our
+`bt-hci` adapter. Both send commands and data to the same controller.
+
+![NimBLE and TrouBLE connect through blecore_nimble and blecore_bthci to the same blecore HCI interface.](assets/host-adapters.svg)
 
 ### What we are *not* doing: the PHY
 
@@ -98,6 +99,8 @@ The division of labour:
 This explains something that confused this project early on: a register map
 alone was never going to be enough. **The registers are a control panel; the
 actual work is described in memory structures the hardware reads.**
+
+![Firmware fills a control structure and a scheduler slot in exchange memory. The RW-BLE core reads both and reports whether the event ran.](assets/c3-event-engine.svg)
 
 ### The four mechanisms
 
