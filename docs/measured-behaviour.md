@@ -9433,3 +9433,111 @@ the reconnect from a private address with 10 connection time-outs, and whether t
 Also not measured: 30 ms, the late-rejection path (it did not occur), and why a CONNECT_IND is handled 28 to 36 ms late
 after a failed link.
 
+### E234 -- S31: the Bluetooth MAC at 0x20101000, its words against the C5's, and advertising, scan response, receive and connection events from our own writes (2026-12-26)
+
+`MEASURED`, ESP32-S31 rev v0.0 (Korvo-1), own firmware `fw/poke` and `experiments/c6adv` after
+`modem_clock_module_enable(PERIPH_BT_MODULE)`, `esp_phy_enable(PHY_MODEM_BT)` and `esp_btbb_enable()`, ESP-IDF v6.1. Own writes
+only. Scripts `tools/trace/e234_s31_*.py` and `e220_conn.py ... s31`. Raw output `docs/reference/e234-s31-bt-mac-table.txt` and
+`e234-s31-bt-mac-probes.txt`. The receiver and central is the Mac the bench hangs on. No sniffer. Not inputs: the recorded
+captures of the stock controller on the S31.
+
+- **Where.** `0x20101000`..`0x20101FFF`, the C5's place in the modem window. The CRC polynomial and start value are the reset
+  values of `+0x538` and `+0x53c`, as in E213. 280 writable words, 5724 bits (C5: 148, 2868). Both runs of the table are identical.
+- **What moved.** The packet format words (`+0x508`..`+0x560`) and the packet pointers `+0x830`, `+0x834` are at the C5's
+  offsets. These are not:
+
+  | what | C5 | S31 | found by |
+  |---|---|---|---|
+  | send start, receive start, packet strobe | `+0x000`, `+0x004`, `+0x008` | `+0x400`, `+0x404`, `+0x408` | bit 0 written to every word that holds nothing |
+  | stop | `+0x010` | `+0x410` | only this one lets a further start run |
+  | events: start, address, payload, end | `+0x100`, `+0x104`, `+0x108`, `+0x10c` | `+0x430`, `+0x434`, `+0x438`, `+0x43c` | as above |
+  | event: stopped | `+0x110` | `+0x450` | as above |
+  | event: CRC good; bad | `+0x130`; not looked for | `+0x470`; `+0x474` | the CRC computed from the bytes in RAM |
+  | CRC status; CRC received | `+0x400`; `+0x40c` | `+0x4d4`; `+0x4dc` | as above |
+  | chain word | `+0x200` | `+0x4b0`, 10 bits | each writable word inverted before a start; bit 0 alone |
+  | packet address, upper part | `+0x844[31:20]` | `+0x074[31:22]` | reset value `3fc00000`, writable bits |
+
+- **The packet address is in 4-byte words**: `+0x830` and `+0x834` hold bits 21 to 2. Given so, the end event follows the length
+  byte (180.6 us at 0, 8 us per octet: the C5's figures, E215). Given in bytes as on the C5, the time does not depend on our buffer.
+- **`+0x424` is not the stop.** It sets `+0x444` and a start after it does not run.
+- **Advertising.** ADV_IND on channels 37, 38 and 39 is reported by the Mac at -40 to -29 dBm: 12 and 9 reports in 12 s with the S31
+  running, 0 and 0 with it held in reset. With the C5's word map nothing was heard and no start ended.
+- **Receive.** Channel 37: 40 of 40 starts ended with a packet, 37 with a good CRC; channel 38: 30 and 26; channel 39: 30 and 29.
+  None of 10 at `+0x508` = 12, with `+0x530` = 0, or with the address inverted.
+- **Scan response.** The Mac reports a name only our SCAN_RSP carries (28 and 21 reports; 0 and 0 in reset). The firmware
+  answered 156 of 156 requests to us and sent 450 of 450 advertisements.
+- **Connection events** as in E220: three connections of 200 events at 30 ms, 599 of 600 heard, 598 with a good CRC, 599 replies.
+- **A second stop while the first runs loses the next start.** Two stops back to back: 43 of 183 and 73 of 183 starts gave no packet.
+  One stop, or two 600 us apart: none lost. A stop takes under 10 us. `INFERRED`: the 17 and 4 lost starts of E219 on the C5 may
+  have this cause; not tested there.
+
+Not measured: whether the S31 needs `esp_btbb_enable()` (10 of 10 starts received before the call, but whether the baseband was at
+its default then is not established); `+0x410`..`+0x42c` beyond the above; bits 4 to 9 of `+0x4b0`; the words the C5 does not have;
+interrupts; 2M and coded PHY; encryption; the level against a calibrated receiver.
+
+### E235 -- S31: a connection held five minutes with a stock central, link-layer control and GATT on our own radio writes (2026-12-26)
+
+`MEASURED`, same board, `experiments/s31conn` (own firmware, no Bluetooth controller library; polled, 30 ms interval, one packet each
+way per event), a Mac as the central through `tools/trace/e235_s31_conn.py`. Raw output `docs/reference/e235-s31-connection.txt`.
+
+- **Held.** One link of 300 s: 2484 write-then-read pairs with the value checked, 0 wrong, ended by the central. 9968 of 10011 events
+  heard, 3 bad CRCs, never two events missed in a row.
+- **Control procedures** the Mac started and we answered: version exchange, feature exchange, 53 channel map updates taken at their
+  instant, terminate.
+- **Short links.** Two of 10 s: 84 and 83 pairs, 0 wrong. In the second a missed event was made good by a resend.
+
+Not measured: a connection update (coded, the Mac did not ask), other intervals, peripheral latency, more than one packet per event,
+longer PDUs, encryption, a central other than the Mac. This is an experiment and not the controller: nothing of `components/blecore`
+runs on the S31.
+
+### E236 -- S3 peripheral against an S31 central at 30 ms after #125: two failures left, one of them permanent (2026-12-26)
+
+Setup: as E226 and E233 at 30 ms, on commit 916a717 (with the change of E233), both images under a unique device name so no other
+device can answer. 47 short runs, 4 runs of 150 s. Raw output `docs/reference/e236-s3-periph-s31-central-30ms.txt`.
+
+**MEASURED.**
+
+- 45 of 47 short runs connected at the first attempt; 3 of 4 full runs passed all 20 results. Before the change 28% of attempts
+  failed at this interval (E226).
+- Run 7: one attempt ended `0x3e` and the S3 had not seen the CONNECT_IND. The next attempt connected.
+- Run 0: the S3 took the CONNECT_IND in time (`late 0`) and never heard the central until the supervision timeout. The central's
+  three further attempts ended `0x3e`: the first link was still up on the S3.
+- **Run 50: after a link that ended normally, the S3 refused every further CONNECT_IND as too late**, 138 times in 50 s, until the
+  run ended. This is the late-rejection path E233 had not seen. Run 0 shows it 4 times after its dead link. At each, the
+  event-end flag was already set 2 to 3 us after the wait for it began.
+
+**INFERRED.** An event-end flag left over from the link is taken for the end of the first advertising event. From then on each
+advertising event is read one interval late, so each CONNECT_IND is a whole interval old. It is the "28 to 36 ms late" shape of
+E233, and the state E103 to E105 describe.
+
+**Not measured:** a fix (clearing the flag before an advertising event is fired), run 0's cause, a longer run at 7.5 ms, the C3.
+
+### E237 -- One missed event end puts every later event an interval late; cleared where advertising starts an event (2026-12-27)
+
+Setup: ESP32-S3 rev v0.2, `examples/nimble-peripheral` under a unique name, a Mac as the central that connects, reads one
+characteristic and disconnects, over and over. Temporary code (not committed) made the controller skip its wait for one event
+end, so that the end arrived with nobody waiting, and recorded the raw interrupt word before each start and the length of each
+wait. Output `docs/reference/e237-s3-leftover-event-end.txt`.
+
+**MEASURED.**
+
+- **The explanation first tried was wrong.** The timer firing while the controller leaves a link (E104's race) was forced on
+  29 of 29 links: no refusal. Waiting 0, 1.2 or 6 ms longer after that fire (12 links) left no event-end flag either.
+- **One skipped wait in an advertising event is permanent.** The next events find the event-end flag (0x20) already set, and the wait
+  takes 2 to 3 us in place of 2.8 to 3.5 ms. It is run 50 of E236. The S3 took one more CONNECT_IND, the link failed, and the Mac
+  did not find it again.
+- **One skipped wait in a connection event does the same and passes into advertising.** The link goes on and ends normally
+  (`0x213`), then the S3 prints `adv-late: wait_end 2 us evtend_seen 1 raw=00600017`, the line of run 50.
+- **With the flag cleared where an event is started, in both `fire_entry()` (`adv.c`) and `blecore_conn_fire()` (`conn.c`),** the
+  same skipped waits, one per link, alternately in a connection and an advertising event: 32 of 32 cycles right. One
+  CONNECT_IND was refused, on the event right after the skipped wait, and the next was taken. Without the test code: 31 of 31.
+
+**Simulator (a model run, not evidence about a board).** The clear in `conn.c` made encryption under 30% corruption in both
+directions worse: `LOSS/enc-start/corrupt30/both` passed 32 of 60 seeds without it and 14 of 60 with it (sim 0.11.12). The
+cause is not known. That clear is therefore not in the code; the one in `adv.c` is.
+
+**INFERRED.** Run 50 of E236 missed one event end somewhere in its link or in the first advertising events after it.
+
+**Not measured:** the clear in `adv.c` alone on a board (both boards were off the bus by then); what made run 50 miss an event
+end; whether run 0 of E236 (a link that never heard the central) is the same fault; the S31 central of E236; the C3, which runs
+the same code; the scanner and `master.c`, which start events the same way and were not changed.

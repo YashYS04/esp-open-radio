@@ -10,7 +10,7 @@ directly, under any standard Bluetooth host stack (NimBLE today).
 
 | Works | Peripheral on the ESP32-C3: advertising, connections, pairing and encryption, with an S3, a Mac and an iPhone. Central on the ESP32-C3 from a NimBLE host: connect, read, pair and encrypt, against one stock S3 peripheral |
 |---|---|
-| Known bugs | Links are lost on some connection interval updates (500 ms to 10 ms, #96); the C3 sometimes hangs at boot (#99); the ESP32-S3 failed-connection bug is fixed at 7.5 ms (0 of 16, was 77 of 148) but not yet rerun at 30 ms (#94); about 3 in 15 links fail with our controller on both ends; one unexplained MIC failure in 20 board runs (E143). The simulator's MIC failures under packet loss are a simulator gap |
+| Known bugs | Links are lost on some connection interval updates (500 ms to 10 ms, #96); the C3 sometimes hangs at boot (#99); the ESP32-S3 failed-connection bug is fixed at 7.5 ms (0 of 16, was 77 of 148) and mostly at 30 ms (45 of 47 short runs connect first time, one dead link unexplained, #94); about 3 in 15 links fail with our controller on both ends; one unexplained MIC failure in 20 board runs (E143). The simulator's MIC failures under packet loss are a simulator gap |
 | Not yet | 2M/Coded PHY, extended advertising, multiple links, sleep and power figures, Android and long-run testing, open PHY. Full list: [`docs/status.md`](docs/status.md#not-implemented) |
 
 Full status and measurements: [`docs/status.md`](docs/status.md).
@@ -31,7 +31,7 @@ Family 2, chip by chip:
 |---|---|---|
 | ESP32-C5 | Advertising, receiving, scannable advertising and the radio side of a connection (200 of 200 events against a Mac), all from our own register writes (E216 to E220) | [`docs/chips/esp32c5.md`](docs/chips/esp32c5.md) |
 | ESP32-C6 | Bluetooth register block mapped and compared with the C5; advertising firmware in [`experiments/c6adv`](experiments/c6adv) | [section 6](docs/open-phy-register-map.md#6-esp32-c6) |
-| ESP32-S31 | Radio and Bluetooth register blocks mapped; the link-layer core is not yet identified | [section 8](docs/open-phy-register-map.md#8-esp32-s31) |
+| ESP32-S31 | Radio and Bluetooth register blocks mapped; advertising and a held connection from our own register writes in [`experiments/s31conn`](experiments/s31conn) | [section 8](docs/open-phy-register-map.md#8-esp32-s31) |
 
 All five chips are in one register reference, [`docs/open-phy-register-map.md`](docs/open-phy-register-map.md); `tools/datasheet.sh` builds it and the C5 reference as PDFs.
 The next step for family 2 is a radio driver for its core under the existing upper layers, C5 first. Bluetooth Classic (ESP32 and S31 only) is a separate link layer and not started.
