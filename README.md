@@ -3,9 +3,13 @@
 **An open Bluetooth LE controller for ESP chips.**
 
 Espressif's BLE controller is a closed binary. This replaces it with open code that drives the radio registers
-directly, under any standard Bluetooth host stack (NimBLE today).
+directly. It works with NimBLE in C and TrouBLE in Rust.
 
 Written by [Ahnaf Shahriar](https://github.com/ShahriarAhnaf) at [Simantic](https://simantic.com).
+
+![On the ESP32-C3 and S3, blecore replaces libbtdm_app between the NimBLE host and the radio. Espressif’s libphy still handles RF calibration.](docs/assets/stack-comparison.svg)
+
+[Architecture diagrams](docs/visuals/) · [Eight-page overview (PDF)](docs/visuals/esp-open-radio.pdf)
 
 ## What works, chip by chip
 
