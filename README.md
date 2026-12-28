@@ -11,7 +11,7 @@ Written by [Ahnaf Shahriar](https://github.com/ShahriarAhnaf) at [Simantic](http
 
 [Architecture diagrams](docs/visuals/) · [Eight-page overview (PDF)](docs/visuals/esp-open-radio.pdf)
 
-## What works, chip by chip
+## Table for what works
 
 Every cell is a result on a real board. Nothing here comes from a simulator.
 
@@ -67,10 +67,11 @@ The next step for family 2 is a radio driver for its core under the existing upp
 
 ### Not planned
 
-We are not working on these, so that the five chips above get finished:
+All projects need focus we are focused on the BLE link layer for a small amount of chips right now:
 
 - **Other chips:** the original ESP32, C2, H2, H4, C61 and H21. P4 and S2 have no Bluetooth radio.
 - **Bluetooth Classic** (original ESP32 and S31 only): a separate link layer.
+- **WIFI** : There is significant overlap in the radio module that can help both, however we will refrain until BLE and Bluetooth is done for this.
 - **Open PHY:** replacing Espressif's `libphy` and its RF calibration. The register reference is published, the replacement is not planned.
 - **LE Audio, direction finding and channel sounding.**
 
@@ -133,7 +134,9 @@ No vendor code is copied into this project. The hardware set-up writes were foun
 
 ## Author
 
-Designed, measured and written by **Ahnaf Shahriar** ([@ShahriarAhnaf](https://github.com/ShahriarAhnaf)), engineer at [Simantic](https://simantic.com).
+Designed, measured and written by **Ahnaf Shahriar** ([@ShahriarAhnaf](https://github.com/ShahriarAhnaf)), Co-founder at [Simantic](https://simantic.com).
+
+
 To cite this work, use [`CITATION.cff`](CITATION.cff) or GitHub's "Cite this repository" button.
 
 MIT licensed, see [`LICENSE`](LICENSE). `examples/blehr` is Espressif's example and stays Apache-2.0.
