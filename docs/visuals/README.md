@@ -4,6 +4,8 @@
 
 ## ESP32-C3 and S3
 
+![On the C3 and S3, blecore replaces libbtdm_app between NimBLE and the radio. Espressif’s libphy still handles RF calibration.](../assets/stack-comparison.svg)
+
 - [Controller comparison](../assets/stack-comparison.svg) shows where `blecore` replaces `libbtdm_app` and where Espressif still handles RF calibration.
 - [Host adapters](../assets/host-adapters.svg) shows how NimBLE and TrouBLE reach the same HCI interface.
 - [C3 event engine](../assets/c3-event-engine.svg) shows how firmware schedules the radio through exchange memory.
