@@ -25,7 +25,7 @@ An earlier version of this page listed the first two as never used. That was wro
 |---|---|---|
 | Symbol table and disassembly of Espressif's C5 controller library | Static facts. From the symbol table: library and symbol names, and how many ROM symbols the image binds. From the disassembly: which address ranges the library touches. Committed 2026-12-01, before E213 measured the MAC block | The symbol-table facts are in [`chips/esp32c5-ble-controller-requirements.md`](chips/esp32c5-ble-controller-requirements.md), marked as such. The address-range list was removed from that file on 2026-12-28, because `CONTRIBUTING.md` allows no disassembler output in files; it remains in the git history and in v0.1.0. The ledger row for the MAC block (E213) rests on the published reset bits, not on that list |
 | A third-party write-up: the capture path in the ESP-SDR project's documentation (ESPARGOS/esp-sdr) | Register addresses, taken as claims to test | E223 (S3) and E224 (S31), in [`measured-behaviour.md`](measured-behaviour.md) |
-| Values the vendor radio library left in registers | Written back to a cold ESP32-S3 to find what its receive path depends on. S3 only, and not controller code | E232 and its raw output |
+| Values the vendor radio library left in registers | Written back to a cold ESP32-S3 to find what its receive path depends on. S3 only, and not controller code | E232. The values were removed from the entry and its raw output on 2026-12-28; they remain in the git history and in v0.1.0 |
 
 ## Inputs that are not used
 
@@ -33,7 +33,7 @@ An earlier version of this page listed the first two as never used. That was wro
 |---|---|---|
 | Disassembly or decompilation of any vendor binary, ROM symbol names | not used for any row of the ledger below; one other document has such facts, see above | `CONTRIBUTING.md` |
 | The simulator's Bluetooth and Wi-Fi model source | never read by the controller side | `CONTRIBUTING.md`, "The simulator firewall" |
-| Values written by vendor code, including what a register holds after vendor code or an application ran | not used for any row of the ledger; the S3 radio entry E232 holds some, see above | owner, 2026-12-01 and 2026-12-02 |
+| Values written by vendor code, including what a register holds after vendor code or an application ran | not used for any row of the ledger; the S3 radio entry E232 used some and no longer holds them, see above | owner, 2026-12-01 and 2026-12-02 |
 | The list of words that differ while the stock controller advertises, even as addresses without values | not produced, not used | owner, 2026-12-03 (issue #117, comment of that date) |
 | Third-party reverse-engineering write-ups | not used for the Bluetooth blocks; the S31 capture engine address is the exception, see above | `CONTRIBUTING.md` |
 | Register documentation of any other chip vendor | not an input. One such public document was consulted once, on 2026-12-03, after the E213 table and the E214 hunts existed; two experiments were designed from it and both found nothing. The owner ruled the source out the next day. The comparison and both experiments were removed from the repository, and no row of the ledger rests on it | owner, 2026-12-04 |
