@@ -10004,6 +10004,86 @@ a spread of MHz are noise; the locked codes are the consecutive lines with the s
 `e247-s3-word-bits.txt` repeats the two word registers of `e247-s3-bits.txt` with the three-capture measure (the first
 file's sweep used two captures, and its `0x63.4` [2] and [3] read 6 and 3 kHz high).
 
+### E248 -- S3 from our own cold start with no vendor PHY call: the baseband switch, a gain index held by us, DC codes by our own search; no signal reaches the samples (2026-12-29)
+
+`MEASURED`, ESP32-S3 rev v0.2 (MAC e8:3d:c1:xx:xx:xx), `fw/poke` built with ESP-IDF v5.4.4, and the ESP32-C6 of E247 a
+hand's width away as a tone source only. On the S3, per start: a reset through the enable pin, ESP-IDF's start-up code,
+command `m` (ESP-IDF's open-source `esp_wifi_bt_power_domain_on()`, `wifi_bt_common_module_enable()`,
+`wifi_module_enable()`), the four analog power bits cleared and set, the capture engine's lane word, then our own writes.
+No `esp_phy` function is called on the S3 in any cold-start part; the library is linked and not entered. The one
+exception is the control (`e248-control.txt`), a separate boot under the vendor's receive test with no register read.
+Tool `tools/trace/e248_cold.py`; raw output `docs/reference/e248-*.txt`. Every value written is ours and every value
+printed is a power-on value or the result of our own writes. Firmware: new commands `n` (one capture and the figures that
+tell a converter that delivers from one that does not), `v ADDR` and `y BLOCK REG` (each bit of a word or of an analog
+register inverted alone, on the chip, a capture after 2 ms). This takes up E232 and the "not measured" line of E247.
+
+**Reached**
+- **The baseband switch is `WIFI_BB_CFG` [1]** (`SYSCON` `+0x0C`, `0x6002600C`; `e248-s3-gate.txt`). Before it every
+  captured word is zero and one lane of 64 changes. Bit [0] alone: still zero. Bit [1]: words non-zero, lanes 0 to 5
+  change. It latches until a reset: written back to zero, the words stay non-zero. So the other 30 bits and
+  `WIFI_BB_CFG_2` were tested with it on and are not separated. E232 needed both words with values the vendor had left;
+  one bit of ours is enough.
+- **After the switch alone** I and Q sit at -507 and the gain index in the captured word moves by itself (0 to 17, or
+  0 to 67 or 70 in other starts): the gain control runs.
+- **`RF+0x02C` [23] holds the gain index at [30:24].** The index read back in the captured words equals the value
+  written for all 128 values (`e248-s3-gain-index.txt`). Of 128 indices 98 leave both samples fixed at -507, 8 at +34,
+  3 at other rails, and 19 give a steady mean with steps of one to twelve counts between words (96, 12, 3 and 17 in a
+  second start). Index 48 is the power-on content of the field and one of the 19.
+- **At index 48 the converter delivers and a DC level reaches it** (`e248-s3-index48-sweep.txt`, 13972 holding bits;
+  `e248-s3-index48-words.txt`, 2494 words all ones and all zeros). Published `RSTB_DIV_ADC` cleared: no word differs any
+  more. Published `BBADC_INPUT_SHORT` set: 1992 of 2048 words differ and I spreads to -29..-1. `0x67.2` [6] or [7] set
+  turns the sign of both means over; `0x67.40` [0] and [2] move them (entry 4 of the block's third table, 48 = 4 x 12);
+  `0x6A.0` [6], [7] move them by 5 to 22 counts. No bit of `0x61`, `0x62`, `0x63`, `0x64`, `0x65`, `0x69`, `0x6B` or
+  `0x6D` does anything.
+- **Three digital stages measured with a known input**, the fixed mean: front end `+0x078` [10:2] and [21:13] move Q and
+  I by 3.5 counts a code step, a higher code lowering the mean, and [28], [29] turn the sign of Q, of I, over;
+  `+0x094` [6:2] multiplies both by 1.12, 1.26, 1.57, 2.5, 6.2, which is 1, 2, 4, 8 and 16 dB; `+0x088` [22:19] by 0.79,
+  0.64, 0.40, 0.16. They act the same with the converter's output not moving at all, so they are behind it.
+- **DC codes by our own search** (`e248-s3-dc.txt`). From the power-on code `092` in both fields, two captures for the
+  slope, steps along it, then the neighbours. Five cold starts: I code `085`, `085`, `083`, `085`, `082`; Q code `0A5`,
+  `0A0`, `0A2`, `0A0`, `0A5`; mean before I -61.7 to -56.2 and Q +46.8 to +66.1, after within 2.1 counts of zero in five
+  readings each. One step is 3.5 counts. The Q code follows the level the start came up at.
+
+**Not reached: a signal.** The C6 sent its Wi-Fi test tone at full power on channels 1 to 14 in turn.
+- Control, same placement, the vendor's receive test on channel 6: power 21.4 dB and gain index 76 with the C6 silent,
+  48.1 dB and gain index 12 with the tone 5 MHz away (`e248-control.txt`).
+- Index 48 held; with `0x63.3` [1] set; with the code then held by `0x62.0` [7]; with `RF+0x000` [22], [19], [17] set:
+  2.9 to 8.4 dB with the tone over 56 rows, 3.6 to 7.6 dB silent, lag-1 correlation under 0.07 (`e248-s3-tone.txt`).
+- All 128 indices, tone off, on, off, on: none wider with the tone in both passes.
+- Index 48, the 128 values of `0x63.3` with bit 5 set against 64 coarse codes in `0x62.1`, tone on channel 7: 8192
+  cells, none of 16 counts or more where the baseline reads 9 (`e248-s3-lo.txt`).
+- After the switch alone, 6905 holding bits of the analog blocks and the three pages inverted one at a time
+  (`e248-s3-cold-sweep.txt`): the same digital stages show, nothing that looks like noise from a receiver.
+
+**HW QUIRK.** The mean is not one value per state. It sits at one of a few levels (I near -62, -56, -46; Q near +41, +47,
++53, +60, +66 at index 48), differs between cold starts, and a write to block `0x67`, front-end words `+0x0E0` to
+`+0x110`, `0x6001D028` to `0x6001D048`, or MAC words `+0x444` to `+0x45C` and `+0xCB8` to `+0xCC8` moves it to another
+level, where it stays with the bit put back. Many rows of the sweep files are only that. `0x6A.7` [0] inverted gives
+large swings in one start and none in another, and twice, in runs not kept, the firmware stopped answering some
+seconds later; it is a bias the chip itself needs and is not a finding about the receiver.
+
+**INFERRED.** The converter and the digital chain run from our own writes, and what reaches the converter is a DC
+level set by block `0x67` and the bias block. The radio-frequency path in front is not switched on by any single bit or
+single word of the pages swept, and not by the synthesiser's two registers. What is missing is several values at once.
+
+**Second pass of the E247 single-bit carrier sweep** (`e248-s3-bits-pass2.txt`, compared by
+`tools/trace/e248_pass2.py`; the vendor's receive test, as E247, with the channel scan left out by `E247_SCAN=0`, so a
+carrier that leaves the passband is only reported as lost). S3, 120 bits: every row repeats in kind (84 with the carrier within 1 kHz, 17 moved,
+19 lost from the passband). Of 16 that moved in both passes eight agree within 1 kHz; `0x63.4` [2] and [3] read the
+binary weights where the first pass read 6 and 3 kHz high; the two unlocked carriers (`0x62.1` [4], `0x62.2` [3]) sit
+elsewhere, as unlocked carriers do; and `0x63.4` [4], [5], [6] and `0x63.0` [3] read 20 to 73 kHz away from the first
+pass, whose values are the binary weights. `INFERRED`: the measure's last stage is unambiguous over 78.1 kHz and the
+stage before it was off in this pass (its baseline read +5096.1 kHz against +5026.3 kHz; tone 6 dB lower, gain index
+16 lower than in E247), so this pass confirms the kind of each row and not the large shifts. C6, 152 bits
+(`e248-c6-bits-pass2.txt`): every row repeats in kind (113, 22 moved, 17 lost); the twelve low bits of the frequency
+word agree within 0.3 kHz, `0x63.4` [4], [5], [6] read 70 to 73 kHz high (the same fault, baseline +5102.3 kHz), and
+seven carriers 14 to 19.5 MHz away come back 45 to 136 kHz from where they were.
+
+**Not measured:** what switches the radio-frequency path on (the gain tables behind the index, the port of E208 with
+more than one bit, the Wi-Fi MAC armed for receive by our own writes, the page at `0x60005000`, which reads zero here);
+why the mean has levels; the carrier of the cold synthesiser, which needs that path; DC codes on a chain that carries
+a signal and at other gain indices; a second board; the same on the ESP32-C3.
+
 ### E250 -- C5: receive works without esp_btbb_enable() from a strong sender; any one of four baseband words brings the weak ones back (2026-12-24)
 
 `MEASURED`, ESP32-C5 rev v1.0, own firmware `fw/poke` (ESP-IDF v6.1.1), own writes only, no sniffer: the detector is the

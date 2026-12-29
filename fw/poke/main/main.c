@@ -39,6 +39,13 @@
  *                     (real, imaginary) and of 1024 (real, imaginary), and the sum of |S[k]|^2 of the 1024-sample segments
  *   i BLOCK REG [VALUE]   ESP32-S3 (E246) and ESP32-C6 (E247). One analog-bus transaction on the chip, as tools/phy_poke.py does it from the host (E178): a
  *                     write if VALUE is given, then a read.   -> "I value"
+ *   n [N]             ESP32-S3 (E248). One capture of N words (default 2048) and what tells a converter that delivers from one that does
+ *                     not: how many words differ from the one before in I or Q, how many of those by 12 counts or less in all
+ *                     (noise moves a little, a gain step moves a lot), the range and sum of I and Q, the range of the gain index
+ *                     -> "N n changed small minI maxI minQ maxQ sumI sumQ gmin gmax"
+ *   v ADDR [N]        ESP32-S3 (E248). Each bit of the word at ADDR inverted alone, the capture of n after 2 ms, the bit put back
+ *                     -> 32 lines "V bit held changed small minI maxI minQ maxQ sumI sumQ gmin gmax", then "V done"
+ *   y BLOCK REG [N]   ESP32-S3 (E248). The same for the 8 bits of one analog register -> 8 lines "Y bit ...", then "Y done"
  *   j                 ESP32-S3 (E246) and ESP32-C6 (E247). Every analog block read once: registers 0..15 (C6: 0..31), and 0..63 of block 0x67 -> "J 61:hex.. 62:hex.. ..."
  * Built with -DPOKE_AUTO=2 (C5, C6) it runs the set-up of tools/trace/e220_conn.py and command c three times at boot.
  * Built with -DPOKE_AUTO=1 it runs m and k on the chip's Wi-Fi MAC block at boot, for a run with no console input (a simulator).
@@ -335,6 +342,25 @@ static uint32_t ana(uint32_t block, uint32_t reg, int data)
 }
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32S3
+/* E248: one capture as command g takes it, and one line of figures (see n in the header) */
+static void grab(const char *tag, uint32_t n)
+{
+    uint32_t ctl = 0x80000000u | n, t0, chg = 0, small = 0, gmin = 255, gmax = 0;
+    volatile uint32_t *bank = (volatile uint32_t *)0x3fcd0000; int32_t lo[2] = { 511, 511 }, hi[2] = { -512, -512 }, sum[2] = { 0 }, px = 0, py = 0;
+    RD(0x600c101c) = 4; RD(0x60033d5c) = ctl; RD(0x60033d5c) = ctl | 1 << 19; t0 = esp_cpu_get_cycle_count();
+    while (!(RD(0x60033d5c) & 1 << 18) && esp_cpu_get_cycle_count() - t0 < 20000 * esp_rom_get_cpu_ticks_per_us()) ;
+    RD(0x60033d5c) = ctl; RD(0x60033d5c) = 0; RD(0x600c101c) = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t w = bank[i], g = w >> 20 & 0xff; int32_t x = ((int32_t)(w << 22) >> 22), y = ((int32_t)(w << 12) >> 22), d = abs(x - px) + abs(y - py);
+        if (i && d) { chg++; small += d <= 12; }
+        lo[0] = x < lo[0] ? x : lo[0]; hi[0] = x > hi[0] ? x : hi[0]; lo[1] = y < lo[1] ? y : lo[1]; hi[1] = y > hi[1] ? y : hi[1];
+        sum[0] += x; sum[1] += y; gmin = g < gmin ? g : gmin; gmax = g > gmax ? g : gmax; px = x; py = y;
+    }
+    printf("%s %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRId32 " %" PRId32 " %" PRId32 " %" PRId32 " %" PRId32 " %" PRId32 " %" PRIu32 " %" PRIu32 "\n", tag, n, chg, small, lo[0], hi[0], lo[1], hi[1], sum[0], sum[1], gmin, gmax);
+}
+#endif
+
 static void run(char *line);
 /* q MS LINE: run LINE after MS ms (hex), from its own task. For commands that have to follow a vendor call after which the
  * console input is dead (the S31 after x i, E231). Up to four at a time. */
@@ -408,6 +434,13 @@ static void run(char *line)
         printf("\n"); break;
 #endif
 #if CONFIG_IDF_TARGET_ESP32S3
+    case 'n': grab("N", a ? (a > 16380 ? 16380 : a) : 2048); break;
+    case 'v': { uint32_t n = b ? b : 2048, was = RD(a); char tag[16];
+        for (int k = 0; k < 32; k++) { RD(a) = was ^ 1u << k; int held = RD(a) == (was ^ 1u << k); esp_rom_delay_us(2000); snprintf(tag, sizeof tag, "V %d %d", k, held); grab(tag, n); RD(a) = was; }
+        printf("V done\n"); break; }
+    case 'y': { uint32_t n = strtoul(end, NULL, 16), was = ana(a, b, -1); char tag[16]; if (!n) n = 2048;
+        for (int k = 0; k < 8; k++) { int held = ana(a, b, was ^ 1u << k) == (was ^ 1u << k); esp_rom_delay_us(2000); snprintf(tag, sizeof tag, "Y %d %d", k, held); grab(tag, n); ana(a, b, was); }
+        printf("Y done\n"); break; }
     case 'g': {
         uint32_t n = a > 16380 ? 16380 : a, ctl = 0x80000000u | (b & 3) << 15 | n, t0, done, gmin = 255, gmax = 0, gsum = 0, top = 0, rail = 0;
         volatile uint32_t *bank = (volatile uint32_t *)0x3fcd0000; int64_t s[5] = { 0 }, r[8] = { 0 };
