@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright 2026 The esp-open-radio contributors
-"""E246: writes Appendix D of docs/chips/esp32s3-analog.md (everything after its "## Appendix D" line) from the raw files
-docs/reference/e246-s3-*.txt. usage: e246_tables.py   (run from anywhere; rewrites the manual in place)
+"""E246: prints the register list of docs/open-phy-register-map.md, Section 5.6.12, from the raw files
+docs/reference/e246-s3-*.txt (headings as "Appendix D"; the reference renumbers them). usage: e246_tables.py
 Field names are the published ones of ESP-IDF v5.4.4, components/soc/esp32s3/include/soc/regi2c_*.h."""
 import re, os, collections
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."); REF = os.path.join(ROOT, "docs", "reference"); MD = os.path.join(ROOT, "docs", "chips", "esp32s3-analog.md")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."); REF = os.path.join(ROOT, "docs", "reference")
 def lines(name):
     p = os.path.join(REF, name); return open(p).read().splitlines() if os.path.exists(p) else []
 
@@ -115,8 +115,7 @@ def main():
         for off, (h, note) in words[base].items(): o.append(f"| `+0x{int(off, 16):03X}` | `{h.upper()}` | {note} | {group(lv.get((tag, f'+{int(off, 16):#05x}'), {}))} |")
         o.append("")
     o += ["### D.15 Sweep totals", "", "| Sweep | Result |", "|---|---|"] + [f"| {s.split(':')[0]} | {s.split(': ', 1)[1]} |" for s in sa + sf + sr] + [""]
-    md = open(MD).read(); i = md.index("## Appendix D: Every register"); open(MD, "w").write(md[:i] + "\n".join(o))
-    print(f"appendix written: {len(o)} lines")
+    print("\n".join(o))
 
 if __name__ == "__main__":
     assert effect("mean I +6 Q -39  noise power +1.6 dB  I/Q sd ratio 1.14 (before 1.23)  I-Q correlation -0.026  gain index +0  lag-1 correlation +0.004  railed +0  [mI mQ; 4 of 4]") == "noise +1.6 dB, DC I +6 Q -39"

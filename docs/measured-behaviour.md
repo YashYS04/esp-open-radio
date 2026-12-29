@@ -9706,8 +9706,8 @@ and `+0x144`.
 
 `MEASURED` from the host, ESP32-C6 rev v0.2 (MAC ac:eb:e6:0c:8e:40, 40 MHz crystal), download mode after a reset through the
 board's UART bridge, no firmware and no flash write, 2026-12-28 and 2026-12-29. Tools: `tools/trace/e245_survey.py`,
-`e245_synth.py`, `e245_example.py`, on top of `tools/phy_poke.py`. Raw output `docs/reference/e245-c6-*.txt`. The manual
-built from it is `docs/chips/esp32c6-analog.md`; its Appendix D (every register) is written by `tools/trace/e245_tables.py`
+`e245_synth.py`, `e245_example.py`, on top of `tools/phy_poke.py`. Raw output `docs/reference/e245-c6-*.txt`. It is written up
+as Section 6.6 of `docs/open-phy-register-map.md`; its register list (Section 6.6.11) is printed by `tools/trace/e245_tables.py`
 from the raw files. This extends E243. A "cold start" is `PMU_RF_PWC` bits 31:26 cleared, bits 31:27 set, then bit 26.
 
 **Power bits** (`e245-c6-power.txt`)
@@ -9811,7 +9811,7 @@ analog power bits set by us, no vendor radio call. (c) `fw/poke` with the vendor
 firmware commands `i BLOCK REG [VALUE]` (one analog-bus transaction on the chip) and `j` (every analog block read once).
 Scripts `tools/trace/e246_s3.py`, `tools/trace/e246_tables.py`. Every value written is ours; what a register held while
 vendor code ran is restored and not recorded, a bit test says "inverted", and state comparisons give bit positions only.
-Raw output `docs/reference/e246-s3-*.txt`. Written up as `docs/chips/esp32s3-analog.md`.
+Raw output `docs/reference/e246-s3-*.txt`. Written up as Section 5.6 of `docs/open-phy-register-map.md`.
 
 **MEASURED, the bus.**
 
