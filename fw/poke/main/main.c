@@ -47,6 +47,10 @@
  *                     -> 32 lines "V bit held changed small minI maxI minQ maxQ sumI sumQ gmin gmax", then "V done"
  *   y BLOCK REG [N]   ESP32-S3 (E248). The same for the 8 bits of one analog register -> 8 lines "Y bit ...", then "Y done"
  *   j                 ESP32-S3 (E246) and ESP32-C6 (E247). Every analog block read once: registers 0..15 (C6: 0..31), and 0..63 of block 0x67 -> "J 61:hex.. 62:hex.. ..."
+ *   h CHAN [N] [SYMBOLS]   ESP32-C6 (E249). Energy on an IEEE 802.15.4 channel (11..26: 2405 + 5 (CHAN - 11) MHz, about 2 MHz wide) by ESP-IDF's
+ *                     open-source driver (esp_ieee802154_energy_detect; the vendor PHY is started by the driver). Build with
+ *                     -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.ed": the driver in, the RF test calls (x) out: N readings (hex, default 8)
+ *                     of SYMBOLS x 16 us each (hex, default 8), in dBm as the driver reports them -> "H chan p0 p1 ..."
  * Built with -DPOKE_AUTO=2 (C5, C6) it runs the set-up of tools/trace/e220_conn.py and command c three times at boot.
  * Built with -DPOKE_AUTO=1 it runs m and k on the chip's Wi-Fi MAC block at boot, for a run with no console input (a simulator).
  * A read of a clock-gated block faults; the chip reboots and prints the banner "POKE ready <target>" again. */
@@ -69,7 +73,9 @@
 #define CLOCKS(bt) do { esp_wifi_bt_power_domain_on(); wifi_bt_common_module_enable(); if (bt) periph_module_enable(PERIPH_BT_MODULE); else wifi_module_enable(); } while (0)
 #endif
 #include "soc/periph_defs.h"
+#if CONFIG_ESP_PHY_ENABLE_CERT_TEST   /* off in the build for command h: the test library and the 802.15.4 driver define the same names */
 #include "esp_phy_cert_test.h"
+#endif
 #include "esp_cpu.h"
 #include "esp_rom_sys.h"
 #include "esp_sleep.h"
@@ -84,10 +90,17 @@ SOC_RESERVE_MEMORY_REGION(0x3fcd0000, 0x3fce0000, capture);   /* E223: a RAM ban
 SOC_RESERVE_MEMORY_REGION(0x2f040000, 0x2f060000, capture);   /* E227: the RAM the data dump block writes */
 #endif
 
+#if CONFIG_IEEE802154_ENABLED
+#include "esp_ieee802154.h"
+static volatile int ed_power;
+void esp_ieee802154_energy_detect_done(int8_t power) { ed_power = power; }
+#endif
+
 #define RD(a) (*(volatile uint32_t *)(uintptr_t)(a))
 static uint32_t snap[1024];
 static uint32_t buf[1024];
 
+#if CONFIG_ESP_PHY_ENABLE_CERT_TEST
 #if CONFIG_IDF_TARGET_ESP32S31
 #define X_CORE(k) ((k) == 'i' ? 0 : 1)   /* E231: the init stops the first core; the calls after it run under the console on the second */
 #else
@@ -103,6 +116,7 @@ static void xtask(void *arg)
     else if (l[2] == 'r') esp_phy_wifi_rx(c, r); else esp_phy_wifi_tx(c, r, 0, n, 1000, m);
     vTaskDelete(NULL);
 }
+#endif
 
 #if CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32S3
 #define WIFI_MAC_BASE 0x60033000u
@@ -407,6 +421,7 @@ static void run(char *line)
 #if SOC_BT_SUPPORTED
     case 'e': esp_btbb_enable(); printf("E returned\n"); break;   /* the second call of ESP-IDF's bt.c after esp_phy_enable(PHY_MODEM_BT) */
 #endif
+#if CONFIG_ESP_PHY_ENABLE_CERT_TEST
     case 'x': {   /* ESP-IDF's public RF test calls (esp_phy_cert_test.h): the vendor PHY on a chosen channel with no Wi-Fi stack.
                    * x i | x r CHAN RATE | x t CHAN RATE LEN NUM | x s | x g.  Nothing the library writes is recorded.
                    * The receive and transmit calls do not return, so each runs in its own task. */
@@ -420,6 +435,7 @@ static void run(char *line)
         else if (k == 's') esp_phy_test_start_stop(0);
         else { strlcpy(xl, line, sizeof xl); xTaskCreatePinnedToCore(xtask, "x", 20480, xl, 0, NULL, X_CORE(k))   /* below the command loop: the call spins */; }
         printf("X ok\n"); break; }
+#endif
 #if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32S31
     case 'a': advertise(a, b); break;
     case 'c': connectable(a, b, strtoul(end, NULL, 16)); break;
@@ -470,6 +486,13 @@ static void run(char *line)
                     if (j) pw += (double)sr * sr + (double)si * si;
                     pr = sr; pi = si; } }
             printf(" %.0f %.0f %.0f %.0f %.0f", R[0], R[1], R[2], R[3], pw); }
+        printf("\n"); break; }
+#endif
+#if CONFIG_IEEE802154_ENABLED
+    case 'h': { static int on; uint32_t n = b ? b : 8, sym = strtoul(end, NULL, 16);
+        if (!on) { nvs_flash_init(); esp_ieee802154_enable(); on = 1; }
+        esp_ieee802154_set_channel(a); printf("H %" PRIu32, a);
+        for (uint32_t i = 0; i < n; i++) { ed_power = 127; esp_ieee802154_energy_detect(sym ? sym : 8); for (int t = 0; t < 200 && ed_power == 127; t++) vTaskDelay(1); printf(" %d", ed_power); }
         printf("\n"); break; }
 #endif
     case 'q': { static char ql[4][64]; static unsigned qn; char *s = ql[qn++ % 4]; strlcpy(s, line + 1, 64);

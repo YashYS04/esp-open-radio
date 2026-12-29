@@ -10084,6 +10084,133 @@ more than one bit, the Wi-Fi MAC armed for receive by our own writes, the page a
 why the mean has levels; the carrier of the cold synthesiser, which needs that path; DC codes on a chain that carries
 a signal and at other gain indices; a second board; the same on the ESP32-C3.
 
+### E249 -- A carrier from our own cold start: not reached; an instrument for it, what the vendor's tone depends on, and a control that shows register contents are not enough (2026-12-29)
+
+`MEASURED`, ESP32-S3 rev v0.2 (MAC e8:3d:c1:xx:xx:xx) and the ESP32-C6 of E247 a hand's width away, both running
+`fw/poke` built with ESP-IDF v5.4.4. The aim: a carrier on air from a board that has made no `esp_phy` call, seen by
+the other board, appearing and going with our writes and moving with our frequency word. Tools
+`tools/trace/e249_tx.py`, `e249_row.py`, `e249_transplant.py`; raw output `docs/reference/e249-*.txt`. Every value
+written is ours. In the parts called a control the vendor's bring-up runs on the board under test; nothing a register
+held there is printed (the tools print bit positions, masks inverted, addresses and levels).
+
+**The instrument.** `fw/poke` has a new command for the C6, `h CHAN`, which reads the energy on an IEEE 802.15.4
+channel (2405 + 5 (CHAN - 11) MHz, about 2 MHz wide) through ESP-IDF's open-source driver
+(`esp_ieee802154_energy_detect()`; the driver starts the vendor PHY on the C6, which is only the instrument). The
+build for it is `-DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.ed"`: the RF test library defines three of the
+driver's names, so that build leaves the `x` commands out. A reading is the lowest of several 128 us readings a
+millisecond apart, so that a packet of somebody's Wi-Fi does not count. `e249-instrument.txt`:
+
+- S3 reset: -106 to -99 dBm on the sixteen channels. 2440 and 2480 MHz sit at -100 whatever the S3 does.
+- S3 under the vendor's receive test, our frequency word putting its oscillator on 2445 MHz: no channel moves. The
+  receive oscillator is not seen at this distance.
+- S3 sending the vendor's test tone 20 dB below full power, our word `8000`: -42 dBm on 2445 MHz (-47 to -41 over the
+  runs of the day), 63 dB above the floor, and 8 to 20 dB of broad noise on the channels around it.
+- So the instrument sees a transmit path and does not see an oscillator alone. One reading of sixteen channels takes
+  0.3 s and one channel 15 ms, which is what makes the group searches below possible.
+
+**The synthesiser from our cold start follows our frequency word** (`e249-s3-synth-cold.txt`; no instrument, the
+chip's own status register `0x62.5`). With `0x63.3` and `0x63.4` written by us the code in use cycles through a search
+(`00`, `5f`, then a value it returns to) and, held by `0x62.0` [7], reads one value 24 times of 24:
+
+| Target, 30 MHz x (80 + `0x63.3` [1:0] + `0x63.4` / 256) | Held code |
+|---|---|
+| 2400 to 2452.5 MHz (nine targets) | `7f`, the top of the range |
+| 2459.9, 2460.0 | `77` |
+| 2467.5 | `6f` |
+| 2475.0 | `6b` |
+| 2482.5 | `67` |
+| 2489.9, 2490.0 | `5f` |
+| 2497.5 | `57` |
+| 2505.0 | `4f` |
+| 2512.5 | `47` |
+| 2519.9 | `43` |
+
+The code falls by 8 for 7.5 MHz, without a gap, across the step of `0x63.3` [1:0] from 2 to 3: the two fields are one
+number from our cold start too, and the search works. Targets below about 2455 MHz are out of its reach in this
+state. With the vendor's bring-up running the same board locks 2437 MHz at codes `38` to `52` and 2475 MHz at `22` to
+`37` (E247, our own code sweeps), 50 to 70 codes lower than here. INFERRED: something outside blocks `0x62` and `0x63`
+that the bring-up sets moves the oscillator's range (a bias or a supply), or the search compares against a different
+ratio. E208's reading of `0x63.3` [1] as "loop on" is corrected by this: with the bit clear the target is 60 MHz
+lower and the code sits at the top; the loop runs either way. Whether the held code puts the oscillator on the target
+is NOT MEASURED: the instrument does not see an oscillator alone.
+
+**What the vendor's tone depends on** (control; `e249-s3-control-fe.txt`, `-ana.txt`, `-rf.txt`, `-bb.txt`). The S3
+sent the vendor's tone on 2445 MHz and each holding bit was inverted alone and put back, the C6 reading the channel;
+a change of 6 dB or more was done twice more. 6760 holding bits:
+
+| Area | Bits tested | Move the tone by 6 dB or more, 3 of 3 |
+|---|---|---|
+| Front-end page | 2440 | 40 |
+| Analog blocks | 1040 | 36, and two more after which the level does not return (`0x62.0` [0], `0x67.2` [5]) |
+| RF page `+0x000` to `+0x3FC` | 2577 | 0 |
+| Page at `0x6001D000` | 703 | 0 |
+
+- Front end, tone gone or 20 to 38 dB weaker: `+0x040` [4] to [8], [18], [20], [27] (and [3] by 10 dB); `+0x06C` [23];
+  `+0x070` [30]; `+0x088` [15]; `+0x08C` [25], [27]; `+0x110` [16], [17].
+- Front end, tone stronger: `+0x040` [15], [16], [17] by 9, 18 and 29 dB; `+0x044` [18] by 27; `+0x06C` [15] to [19] by
+  8, 16, 21, 26, 28; `+0x070` [4] to [9] and [15] to [19] by 6 to 28, two fields with the same steps; `+0x078` [26] by
+  29; `+0x088` [13], [14] by 8 and 17. The tone was sent 20 dB below full power, so these are the level fields.
+- `+0x104` [0], the lowest bit of the port: inverted, the level does not return when it is put back. Left inverted for
+  a second the tone is gone for good (-95 dBm on 2445 MHz, 10 dB above that channel's floor), and no combination of the
+  port bits brings it back (`e249-s3-tone-port.txt`).
+- Analog, tone gone (44 to 56 dB): the synthesiser bits E247 found, and `0x65.0` [1], [3], [4], [5], [6] and `0x6A.1`
+  [3]. Weaker by 6 to 11 dB: `0x67.0` [6], `0x67.40` [2], `0x6A.1` [2], `0x6B.4` [2].
+- `0x65` is the block of the converters' clocks (E246). It had no effect on a received sample from the cold start
+  (E248); every bit of its register 0 but three takes the transmitted tone away.
+
+**From our cold start: nothing on air.**
+
+| What was tried, after the cold start of E248 and the baseband switch | Result | File |
+|---|---|---|
+| The cold start alone; the same with `0x63.3` [1] and `0x62.0` [7] | sixteen channels, three rounds against the S3 reset: none moves | `e249-s3-cold.txt` |
+| Synthesiser set for 2475 MHz and held; each of 3122 holding bits of the front-end page and blocks `0x64`, `0x65`, `0x67`, `0x6A`, `0x6B` inverted alone, C6 on 2475 MHz | none moves the level by 4 dB | `e249-s3-climb.txt` |
+| Our coarse code and frequency word for 2475 MHz; every combination of `0x65.0` [1], [3], [4], [5], [6], `0x6A.1` [2], [3] and `+0x110` [16], [17] (512), C6 on 2470, 2475, 2480 MHz | none | `e249-s3-grid-a.txt` |
+
+**Controls: the same groups on top of the vendor's bring-up** find nothing either. The bring-up alone
+(`esp_phy_rftest_init()`) with our synthesiser values, or the receive test with our word, then our groups:
+
+| State | Group, every combination | Combinations | Result | File |
+|---|---|---|---|---|
+| receive test | `+0x104` [0], [3], [6], [9], [13], [15], [16] and `+0x110` [16], [17] | 512 | none | `e249-s3-rx-port.txt` |
+| bring-up alone | the same | 512 | none | `e249-s3-idle-port.txt` |
+| bring-up alone | the same and `+0x000` [26], `+0x0C0` [31], `+0x1E4` [10], `RF+0x050` [4], [6]: the 14 bits outside `+0x040` that differ between stopped and tone (Table 5-34) | 16384 | none | `e249-s3-idle-port14.txt` |
+| bring-up alone, `+0x104` [0] inverted | `+0x040` [3] to [8], [13], [14], [18], [20], [27] and `+0x110` [16], [17] | 8192 | none | `e249-s3-idle-tone-word.txt` |
+| receive test, `+0x104` [0] inverted | the same | 8192 | none | `e249-s3-rx-tone-word.txt` |
+
+A combination counts when the channel rises 8 dB and follows our writes twice more when they are undone and redone.
+
+**The control that explains it: register contents are not enough** (`e249-s3-transplant-rx.txt`, `-idle.txt`,
+`-cold.txt`; `tools/trace/e249_transplant.py`). With the vendor's tone running, the program read 3668 words and
+registers into its own memory: the analog registers (148), the front-end page (128), the whole RF page (1024), 256
+words at `0x6001D000`, 64 SYSCON words, the Wi-Fi MAC page (1024) and the page at `0x60035000` (1024). The S3 was
+then put in another state and all of it written there, group by group, the front-end page a second time at the end:
+
+| State written into | 2445 MHz before | after all groups |
+|---|---|---|
+| the vendor's receive test (carrier on 2445 MHz by our word) | -105 dBm | -105 dBm |
+| the vendor's bring-up alone | -104 | -104 |
+| our cold start with the baseband switch | -105 | -105 |
+
+The tone, -42 to -41 dBm in the same runs, does not come in any of the three. No content was printed or stored. So
+the transmit path is not switched on by what these 3668 places hold, in whatever order a search would have set them:
+not from the cold start, and not even on top of the vendor's own bring-up. INFERRED: the vendor's call does something
+that leaves no trace in them: a write that does not read back (a strobe, or a sequence the hardware steps through), or
+a page not in the list. This is also the likely reason E248 found no received signal after 20877 single bits and 2494
+whole words: those searches, and the ones above, set contents.
+
+**The C6 as sender** (`e249-c6-search.txt`). The C6 from the cold start of Section 6.6.6.3 of the reference and one
+synthesiser search, the S3 under the vendor's receive test looking for a narrow signal that is there with our writes,
+gone with the C6 reset and there again after a second cold start, 11 MHz either side of a Wi-Fi channel, in bins of
+78 kHz, the lowest of three captures each. Only channel 1 (2401 to 2423 MHz) was finished before the work was
+redirected: no such signal. The other channels are NOT MEASURED.
+
+**Not reached.** A carrier from our own cold start, on either board. **Not tried:** pages outside the seven above (the
+second front-end page at `0x60005000`, the Bluetooth baseband), the write-only side of the pages (a word written once
+with each of its bits, in the tone state's order), the Wi-Fi MAC's own transmit start with our values, and the same on
+the C6, whose memory-mapped front end is not mapped yet. The energy reading cannot give a frequency to better than
+a channel; the S3's capture can (E247), so the first carrier from a cold start is better looked for with the C6
+sending. **Corrected:** E208's "loop on" (above).
+
 ### E250 -- C5: receive works without esp_btbb_enable() from a strong sender; any one of four baseband words brings the weak ones back (2026-12-24)
 
 `MEASURED`, ESP32-C5 rev v1.0, own firmware `fw/poke` (ESP-IDF v6.1.1), own writes only, no sniffer: the detector is the
