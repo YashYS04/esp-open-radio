@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright 2026 The esp-open-radio contributors
-"""E246, ESP32-S3: every analog register and every front-end word, bit by bit (docs/chips/esp32s3-analog.md).
+"""E246, ESP32-S3: every analog register and every front-end word, bit by bit (docs/open-phy-register-map.md, Section 5.6).
 usage: e246_s3.py PORT PART [ARG...]
   host, chip in download mode straight after a reset through the UART bridge, no firmware (tools/phy_poke.py):
     classify [BLOCK...]   every register of every analog block: power-on value, bits that hold a write, registers that move alone

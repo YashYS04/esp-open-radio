@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright 2026 The esp-open-radio contributors
-"""E245: print Appendix D of docs/chips/esp32c6-analog.md (every register of every analog block) from the raw files
+"""E245: print Section 6.6.11 of docs/open-phy-register-map.md (every register of every analog block) from the raw files
 docs/reference/e245-c6-map.txt, e245-c6-fresh-restore.txt and e245-c6-couple.txt. usage: e245_tables.py > tables.md
 The field names are the published ones of ESP-IDF v5.4.4, components/soc/esp32c6/include/soc/regi2c_*.h (register, msb, lsb)."""
 import re, pathlib, collections

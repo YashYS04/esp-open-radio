@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright 2026 The esp-open-radio contributors
-"""E245: the complete example of docs/chips/esp32c6-analog.md, Section 6.6. usage: e245_example.py PORT
+"""E245: the complete example of docs/open-phy-register-map.md, Section 6.6.6.6. usage: e245_example.py PORT
 ESP32-C6 in download mode, esptool only: bring up the analog bus, power the blocks, read the synthesiser's registers,
 run one search and force one code. Nothing is written to flash; a reset undoes all of it."""
 import sys, esptool
