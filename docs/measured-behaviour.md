@@ -9543,6 +9543,467 @@ cause is not known. That clear is therefore not in the code; the one in `adv.c` 
 **Not measured:** the clear in `adv.c` alone on a board (both boards were off the bus by then); what made run 50 miss an event
 end; whether run 0 of E236 (a link that never heard the central) is the same fault; the S31 central of E236; the C3, which runs
 the same code; the scanner and `master.c`, which start events the same way and were not changed.
+### E243 -- C6 open PHY from the host: the analog bus made reliable, power bits, defaults, and a synthesiser search started by our own writes (2026-12-28)
+
+`MEASURED` from the host, ESP32-C6 rev v0.2 (MAC ac:eb:e6:0c:8e:40, 40 MHz crystal), download mode after a reset through the
+board's UART bridge, no firmware and no flash write, `tools/phy_poke.py` and the new `tools/trace/e243_bus.py` and
+`tools/trace/e243_synth.py`. Synthesiser values are read after a cold start (`PMU_RF_PWC` bits 31:27 cleared, then set), so
+each is a hardware default or follows from our own writes. Raw output `docs/reference/e243-c6-*.txt`. This is the C6
+counterpart of E178, E208 and E209 (S3) and of E187 and E188 (S31); it fills the "defaults not measured" gap of E180.
+
+**The analog bus** (`e243-c6-bus.txt`, one read of `0x61.0` on a fresh connection, 12 connections per treatment):
+- With the two clock bits of E180 only (`MODEM_LPCON_CLK_CONF` and `_FORCE_ON` bit 2), the first transaction never ends
+  (`I2C1_CTRL` keeps bit 25) on 8 of 12 connections. All the words read (`PMU_RF_PWC`, the two clock words, `MODEM_LPCON` `+0x10`
+  and `+0x24`, the master's words `+0x00`..`+0x20`, `PCR_SYSCLK_CONF`) are the same on a connection that answers and one that does not.
+- `MODEM_LPCON_I2C_MST_CLK_CONF` (`0x600AF010`) bit 0 written 1 before the first transaction: 12 of 12 answer. Written 1
+  and then 0: 12 of 12. Written 0 only: 6 of 12. Not written: 4 of 12.
+- After a transaction that did not end: bit 0 set and the master reset (`MODEM_LPCON_RST_CONF` bit 2 set and cleared)
+  brings the bus back, 14 of 14. Scratch runs that are not in the raw file: neither alone does on the same connection (bit 0
+  alone 0 of 2, the reset alone 0 of 6); nor do a 0.5 s wait, the force-on bit cleared and set, `PMU_RF_PWC` cleared and
+  set (0 of 2 each), or `PMU_PERIF_I2C_RSTB` (bit 26) set (0 of 8 after a failure; set before the first transaction, 4 of 14 answer).
+- The bit is the one ESP-IDF's published bootloader sets (`regi2c_ctrl_ll_master_configure_clock()`, the 160 MHz clock
+  select). `tools/phy_poke.py` now sets it for the C6.
+
+**Power bits** (`e243-c6-power.txt`): `PMU_RF_PWC` reads `08000000` after the reset. Blocks 0x61, 0x66, 0x67, 0x6A and 0x6D
+answer with the word at 0. Bit 31 alone adds 0x62 and 0x63; bit 28 alone adds 0x6B; bits 30, 29 and 27 alone add none.
+Blocks 0x64 and 0x65 answer under no select bit (0 to 23), with the word at 0 or at `F8000000`.
+
+**A bridge reset restores the always-on blocks** (`e243-c6-reset.txt`): `0x61.5` and `0x67.4` written `A5`, and `0x6A.2`
+written `5A`, held on that connection and read `00`, `10` and `1A` on the next. `0x66.11`, `0x6A.4` and `0x6D.15` do not
+hold a write. Blocks 0x66 and 0x6D were not tested with a write.
+
+**Defaults**
+- 0x62: `70 00 18 61 2c a4 0c 03 80 f0 a0 24 00 00 85 30 07 ff 60`, registers 19 to 31 `00`; the same after each of 8 cold starts.
+  0x63: `5b ab 00 08 dd dd 07`. Both repeat every 32 registers.
+- 0x6B: `00 02 36 ab 0c 07 98 48 80 00 a8 29 80 06 3f 82`. 0x67: `00 00 2a f4`, sixteen times `10`, twelve times `1e`.
+- 0x61: `1f 02 08 49 4f 00 80 2f 33 55 20`; registers 4 and 9 change between connections (`4f`, `52`, `53`; `54`, `55`).
+  0x6A: `77 77 1a 07`. The bytes of 0x66 and 0x6D are not recorded: an application had run before the reset, and these two
+  blocks were not shown to be restored by it.
+
+**Synthesiser blocks 0x62 and 0x63** (`e243-c6-synth.txt`)
+- Writable: `0x62` registers 0 to 4, 8 to 11, 15, 16, 18 and `0x63` registers 0 to 6, all eight bits. Read only: `0x62`
+  registers 5, 6, 7, 12, 13, 14, 17. Registers 19 to 23 hold nothing (the S31 has a forced code in `0x62.19`).
+- **`0x62.0` bits 7:5** `011`, `101`, `111` give a non-zero `0x62.5`; the other five give `0x62.5` = `00`, `0x62.6` = `08`,
+  `0x62.7` = `04`, `0x62.12` = `09`, `0x62.17` = `20`. The same decode as on the S31 (E188). `0x62.11` bit 6 set also gives `00`.
+- **At rest `0x62.5` reads `a4`** (now and then `a3`), in 30 reads and after 8 cold starts. No bit of either block inverted
+  alone moves it, apart from the two that zero it. A value in `0x62.1` does not show in it. Setting `0x63.3` bit 1 and
+  `0x62.0` bit 7, which start and hold the S3's loop (E208), changes `0x62.12` to `08` and leaves `0x62.5` at `a4`.
+- **A search runs when `0x62.0` goes from a disabled value to `e0`** (bits 7:5 = `111`, bits 4:3 = `00`): `0x62.5` then reads
+  `84`, `82` or `88` and `0x62.12` reads `04`. Over 44 runs from a cold start: `84` 20 times, `82` 14, `88` 10. Disabled value
+  `00`, `10`, `c0` or `d8` alike. The code stays when `0x62.0` is written back to `70`. Without the disabled step (`70` to `e0`)
+  nothing moves (8 of 8 `a4`). With bits 4:3 not `00` (`e8`, `f0`, `f8`, `68`, `70`, `78`) the code is `a4` again.
+  Disabled to `60`: `a5` with `0x62.6` = `09`, 12 of 12. Disabled to `a0`: `a3`, `a4` or `a5`; `0x62.7` then reads `00` to `03`.
+- **What moves the result of that search** (each bit inverted before it, 3 runs each, all three the same): `0x63.3` bit 1
+  set gives `6f`, bit 2 set `40`, both with `0x62.12` = `00`; `0x63.1` bit 0 cleared gives `5f`; `0x62.3` bit 1 set gives `7a`.
+  `0x62.15` bit 5 cleared gives `a4`. These give `00`: `0x63.0[1]`, `0x63.1[1]`, `0x63.2[0]`, `0x63.3[0,3,4,5,6,7]`, `0x62.3[6]`,
+  `0x62.11[6]`. The start value `0x62.1` (`00`, `40`, `80`, `c0`, `ff`) does not move it.
+- **Forced codes, every value**: `0x62.2` with bit 7 set shows its bits 3:0 in `0x62.6`, and `0x62.6` keeps the last one
+  when bit 7 is cleared; `0x62.12` reads `05` while bit 7 is set. `0x62.15` with bits 6:5 not `01` shows its bits 4:0 in
+  `0x62.14`, which otherwise reads `85`. `0x62.18` with bit 6 clear shows its bits 5:0 in `0x62.17`, which otherwise reads
+  `ff`; `0x62.16` bit 0 clear makes `0x62.17` read `00`. `0x62.3` bit 6 clear makes `0x62.14` read `00`.
+- `0x62.12` at rest: `04` with any of `0x63.0[1,2,3]`, `0x63.1[0,5]`, `0x63.4[2,3,4,6,7]` inverted; `08` with `0x63.1[1]`,
+  `0x63.2[0]` or any bit of `0x63.3` inverted; `02` with `0x62.4` bit 5 clear; `01` with `0x62.8` = `ff`.
+
+**Blocks 0x6B and 0x67 at rest** (`e243-c6-blocks.txt`): 0x6B registers 1 to 8, 10 to 13 and 15 hold all eight bits; 0, 9
+and 14 are read only. `0x6B.12` moves `0x6B.14` (`3f` to `7f` with `ff`, to `60` with bit 0 set). No other register of 0x6B,
+and none of the synthesiser's read-only registers, follows a 0x6B register. 0x67 registers 0 to 15 hold all eight bits;
+no register of 0x67 (0 to 31) or of the synthesiser follows any of them.
+
+**INFERRED.**
+- The master's default clock source does not always run after a reset; selecting the 160 MHz source once starts it. Why
+  it then keeps running with the select back at 0 is not known.
+- `0x62.5` is the code in use, as on the S3, eight bits wide here. `a4` is a preset, not a search result: it is the same
+  after every cold start. The search needs an enable edge with `0x62.0` bit 7 set and bits 4:3 clear; `0x63.3` bit 1, the
+  S3's loop bit, is one of the bits that change what it settles on. The three results differ in one bit each (`82`, `84`,
+  `88`), which looks like a search that ends on a noisy last step, not a loop that tracks.
+- The values of 0x61, 0x67 and 0x6A are reset defaults: one written register in each was restored by the reset. This is
+  one register per block, not a read straight after power-on as E210 did for the S3.
+
+**Not measured:** a carrier or any frequency, so whether any code is right for a channel; which register selects the
+channel; the search with the modem clocks forced on (`MODEM_SYSCON_CLK_CONF1`), which may be why the code does not track;
+the low three bits of `0x62.0` in the search beyond `e0`..`e7` at rest; two registers changed together; 0x6B and 0x67 with
+the radio running (calibrations 2 to 4 of `docs/open-phy-calibration.md`); a write test of 0x66 and 0x6D, and all five always-on blocks straight after power-on; blocks 0x64 and
+0x65 in any state that makes them answer; the front-end memory-mapped words; the C5 and S31 with the clock select set.
+
+### E244 -- S3: the calibration result registers against a live receiver; the DC and I/Q corrections are in the front-end port (2026-12-28)
+
+Setup: ESP32-S3 rev v0.2 (MAC e8:3d:c1:xx:xx:xx), `fw/poke` built with ESP-IDF v5.4.4 (vendor PHY `phy_version 711`), the
+vendor receive test running (`m`, `x i`, `x r 14 0`: Wi-Fi channel 14, the quietest here). The instrument is the capture
+engine of E225 through a new firmware command, `g N [DIV]`: one capture of N words and its statistics computed on the chip
+(sums, gain index range, counts of flagged and railed words, and the sums of z[n] conj(z[n-k]) for k = 1, 2, 4, 8). One shot
+is 16380 words at 80 MS/s (205 us); a figure below is the median of 3 to 9 shots. Scripts `tools/trace/e244_cal.py` and
+`tools/trace/e244_table.py`. Every value written is ours; what a register held before is restored and not recorded, and a
+bit test says "inverted", not which way. Raw output: `docs/reference/e244-s3-analog-results.txt`,
+`e244-s3-front-end-results.txt`, `e244-s3-control-and-port.txt`, `e244-s3-port-bits.txt`, `e244-s3-table-reload.txt`.
+
+**MEASURED, baseline.** On channel 14 with nothing written: standard deviation 16.2 to 16.7 in I and in Q, I/Q
+correlation -0.01 to +0.03, gain index 76, lag-1 correlation 0.888 to 0.893 at -0.7 to +0.5 degrees, no railed word. The
+mean wanders between shots: I -19 to +8, Q -5 to +19 over the session. One shot set in about ten catches something on the
+channel, with three signatures: the level doubled or more and gain indices up to 210 in the shot; the gain index at 59 and
+a deviation of 3.6; a lag-1 correlation of 0.78 to 0.84 at +7 to +12 degrees. Channel 6 was worse (deviation 13 to 50, gain
+index 59 to 80) and was not used. Spectrum of one capture: flat within 4 dB from -10 to +8 MHz, 18 dB down at +12 MHz, 30 dB
+down beyond 16 MHz.
+
+**MEASURED, positive control.** Front end `+0x08C` bit [26] inverted, and `+0x0C0` bits [0] and [2]: the samples stop
+changing (deviation 0.0), four times out of four. These are the dependencies E232 found.
+
+**MEASURED, the calibration result registers: no effect on the received samples.**
+
+| Register | Values written | Effect on the samples |
+|---|---|---|
+| analog `0x6B` registers 1 and 2 | `00`..`F0` in steps of `10`, `FF`; `5A` and `A5` read back | none: every statistic stays in the baseline range |
+| analog `0x6B` register 9 bit [7] | 0, 1 | none |
+| analog `0x67` register 0 bit [6] | 0, 1 | none |
+| analog `0x67` registers 28 to 31 | `00`..`F0` in steps of `10`, `FF`; `5A` and `A5` read back | none |
+| front end `+0x014`..`+0x020` | all zeros, all ones, each bit inverted | none that repeats |
+| front end `+0x024`..`+0x030` | the same | none that repeats |
+| front end `+0x180`..`+0x1BC` | the same | none that repeats |
+
+A first pass over the 24 front-end words without repeats listed 70 trials at scattered bits; each had one of the three
+signatures above. In the second pass a trial counted only if the same statistic left the range four times in four: none
+did, in 816 trials. With a whole group of words written all zeros or all ones, and the DC correction (below) switched off
+and on again in case the words are only read at a reload: no change either, in either state.
+
+**MEASURED, the front-end port with the receiver live** (at rest it did nothing, E208).
+
+| Word | Bit | Inverted alone |
+|---|---|---|
+| `+0x104` | [28] | the mean goes to I -155 to -186, Q -55 to -77 (ten runs); deviation, correlation, gain index and lag-1 correlation unchanged. Back as before when restored |
+| `+0x104` | [0] | gain index 73 instead of 76; nothing else |
+| `+0x104` | all zeros | as bit [28]. All ones: gain index 73 |
+| `+0x110` | [22] | I mean moves by -120 to -130, Q by +14 to +25 |
+| `+0x110` | [23] | Q mean moves by -49 to -69, I by less than 3 |
+| `+0x110` | [9], [15] | the samples stop changing, at a level that is not a rail |
+| `+0x110` | [24], [26], all zeros, all ones | the samples stop at I -440 to -452, Q -464 to -480 |
+| `+0x07C` | [27] | deviation of I 18.6 against 16.5 for Q, I/Q correlation +0.085 to +0.109 (before: 16.5, 16.5, +0.007). All zeros: the same |
+| `+0x07C` | [29] | deviation of I 17.5 against 16.5, correlation unchanged (one run) |
+| `+0x0C8`, `+0x0CC`, `+0x040`, `+0x140`, `+0x144` | every writable bit | none that repeats |
+
+No other bit of the three words moved the mean by more than 9 counts or the deviation outside the burst signatures.
+
+**INFERRED.**
+
+- `+0x104` bit [28] switches the receiver's DC offset correction, and `+0x110` bits [22] and [23] switch its I and its Q
+  half. Without it this board at gain index 76 has an offset near I -180, Q -60, about ten times the noise deviation. The
+  corrected mean wanders by a few counts and comes back near zero after the switch is cycled, so it is a loop that tracks,
+  not a stored code.
+- `+0x07C` bit [27] switches an I/Q imbalance correction: without it I is 13% larger than Q and the two are 10% correlated.
+  The coefficients are not in the bits of `+0x07C` (no other bit changes the balance), so they are stored elsewhere.
+- Calibrations 2 and 3 of `docs/open-phy-calibration.md` (analog `0x6B` and the `0x67` quartet) do not act on the receive
+  path as it runs in noise at this gain. The `0x67` quartet is therefore not the receive DC offset. A transmit-side
+  correction (carrier leakage, transmit I/Q) fits what is left; on the C6 block `0x6B` comes up with the transmit power bit.
+- The stored words `+0x014`..`+0x030` and `+0x180`..`+0x1BC` are not used by the receive path at this gain index. They
+  may be per-gain tables whose entry for index 76 has no visible effect, or transmit-side tables.
+
+**Not measured:** anything on the transmit side (needs a second receiver on air); a signal of known level or frequency,
+so gain and filter effects smaller than the noise statistics show; other gain indices (the receiver sat at 76; a strong
+signal would move it); the instant after a write, before a tracking loop could settle (the first shot comes tens of
+milliseconds later); the fields of `+0x110` stepped with our own values; where the I/Q imbalance coefficients are; analog
+`0x6B` 9 and `0x67` 0 beyond the one bit each; calibration 4's trigger with the receiver live beyond single bits of `+0x140`
+and `+0x144`.
+
+### E245 -- C6 analog side from the host: every block bit by bit, reset values, couplings, power order, the synthesiser search decoded (2026-12-29)
+
+`MEASURED` from the host, ESP32-C6 rev v0.2 (MAC ac:eb:e6:0c:8e:40, 40 MHz crystal), download mode after a reset through the
+board's UART bridge, no firmware and no flash write, 2026-12-28 and 2026-12-29. Tools: `tools/trace/e245_survey.py`,
+`e245_synth.py`, `e245_example.py`, on top of `tools/phy_poke.py`. Raw output `docs/reference/e245-c6-*.txt`. The manual
+built from it is `docs/chips/esp32c6-analog.md`; its Appendix D (every register) is written by `tools/trace/e245_tables.py`
+from the raw files. This extends E243. A "cold start" is `PMU_RF_PWC` bits 31:26 cleared, bits 31:27 set, then bit 26.
+
+**Power bits** (`e245-c6-power.txt`)
+- Bit 31 alone adds blocks 0x62 and 0x63, bit 28 alone 0x6B (as E243). Bits 30 and 29 alone add no block. New: block 0x69
+  answers with bit 27 (`XPD_PERIF_I2C`) and bit 26 (`PERIF_I2C_RSTB`) both set; with 27 alone it reads `ff`, with 26 alone `00`.
+- **Order matters for 0x69.** Bit 27 set before bit 26: registers 0 to 7 read `00 60 11 00 60 11 2f 00`, 20 of 20 runs over
+  five such orders (among them bit 26 cleared and set again with the power on). Both in one write, or bit 26 first: other
+  values that differ from run to run, 12 of 12 (`00 20 00 00 48 08 04 00` most often).
+- Blocks 0x64 and 0x65: 32 values of bits 31:27, each followed by bit 26, both masters, 24 select bits, registers 0 and 1:
+  nothing but `00` or `ff` in 3072 transactions per block.
+
+**Register map** (`e245-c6-map.txt`): each bit of each register inverted alone, read back, restored; 144 registers in nine
+blocks, a cold start before each block.
+- Every block repeats every 32 register numbers. 807 bits in 105 registers hold a write: 0x61 registers 0, 1, 2, 6, 7, 10
+  (all bits), 5 (`ee`), 8 (`fd`); 0x62 registers 0 to 4, 8 to 11, 15, 16, 18; 0x63 registers 0 to 6; 0x66 registers 0 to 6,
+  9, 10; 0x67 registers 0 to 31; 0x69 registers 0 to 7; 0x6A registers 0, 2, 3 and bits 7:4 of 1; 0x6B registers 1 to 8, 10
+  to 13, 15; 0x6D registers 0 to 3, 8, 9, 14, bits 6:5 of 4 to 7, and `f3` of 13.
+- Not written: 30 bits published as a regulator's voltage code or power switch (`0x6D.4` to `0x6D.7` bits 4:0 and 7,
+  `0x6D.13` bits 3:2, `0x6A.1` bits 3:0).
+- Three bits ended the serial connection when inverted, 3 of 3 each: `0x61.5` bit 0 and bit 4 set, `0x61.8` bit 1 cleared.
+  A reset brought the chip back with every register at its reset value.
+
+**Reset values** (`e245-c6-fresh-restore.txt`)
+- Every one of the 105 writable registers was changed (all writable bits in 0x62, 0x63, 0x67, 0x69, 0x6B; one bit per
+  register in 0x61, 0x66, 0x6A, 0x6D), read back as written, and read its first value again after a bridge reset: 105 of 105.
+  So the values after a reset do not depend on what ran before it, and the bytes of 0x66 and 0x6D left out of E243 can be recorded.
+- After a reset and a cold start, the same on three connections: 0x61 `1f 02 08 49 .. 00 80 2f 33 .. 20` (registers 4 and
+  9 are status: `52`, `53` and `54`, `55`); 0x66 `18 25 50 08 63 80 63 00 c2 96 03` (register 8 is status); 0x69
+  `00 60 11 00 60 11 2f 00`; 0x6A `77 77 1a 07`; 0x6D `f0 04 80 04 98 18 98 18 1f 0f 00 04 16 4e 80` (registers 11 and 12 are
+  status); 0x62, 0x63, 0x67 and 0x6B as in E243. 0x69 and 0x6D equal the S3's power-on values (E178) byte for byte; 0x66
+  differs from the S3 in registers 4 (`63`, S3 `6b`) and 9 (`96`, S3 `92`).
+
+**Couplings at rest** (`e245-c6-couple.txt`): each of the 807 bits inverted alone, with every register of the nine blocks,
+the master's words `+0x08`..`+0x24` and `PMU_RF_PWC` read (153 observers). A register that left its three baseline readings
+was tried three more times on and off before it was listed.
+- `0x61.0` bit 0 cleared (published `IR_RESETB`): blocks 0x63 and 0x6A read `ff` in every register, `0x61.3` reads `40`,
+  `0x61.4` `80`, `0x62.12` `08`, `0x66.8` `50`. `0x6A.2` bit 3 cleared: block 0x63 reads `ff`, `0x62.12` reads `08`.
+- Into the synthesiser's status `0x62.12` from outside it: `0x61.8` bit 5 cleared `04`, `0x6A.0` bit 7 set `04`, `0x6A.2`
+  bit 4 cleared `05` or `01`.
+- `0x62.0` bit 5 cleared: `I2C_ANA_MST_ANA_CONF0` (`0x600AF818`) reads `2100e408` in place of `2900e408`, so its bit 27
+  follows the synthesiser's enable. Bits 31:24 of that word do not hold a write; bits 23:0 do.
+- Inside 0x66: `0x66.1` bit 4 set makes `0x66.8` read `42`; `0x66.2` bit 0 set `cc`, bits 1 to 3 `6f`; `4e` stays after
+  `0x66.2` is restored. Inside 0x6D: after `0x6D.9` was written and restored, `0x6D.11` and `0x6D.12` read `05` and `00` in
+  place of `04` and `16`. Inside 0x6B: `0x6B.12` bit 0 (as E243). `0x61.7` bit 5 cleared: `0x61.9` reads `20`.
+- No bit of 0x67 (256), 0x69 (64), 0x6B or 0x6D moves a register of another block.
+
+**Blocks 0x61 and 0x66 with their published bits** (`e245-c6-ulp-pll.txt`)
+- `0x61.0` bit 0 cleared and set, 20 times: the done flags of `0x61.3` and a new `0x61.4` (`OCODE`) are back at the first
+  read, 27 ms later; `OCODE` `52` 7 times, `53` 11, `54` twice. `0x61.0` bit 1 cleared and set: `OCODE` reads `91` afterwards.
+  `0x61.5` bit 6 (`IR_FORCE_CODE`) with `0x61.6` (`EXT_CODE`) `00` to `e0`: `OCODE` unchanged; with `f0` or `ff` the
+  connection ended, 2 of 2 each.
+- `0x66.8` reads `c2` in 100 of 100 reads. The published calibration stop and start bits (`I2C_ANA_MST_ANA_CONF0` bits 2 and
+  3), 10 cycles, then neither, then both: `0x66.8` and bit 24 of the word did not change. `PCR_SYSCLK_CONF` reads `28000200`.
+
+**Synthesiser** (`e245-c6-synth.txt`)
+- **Enable.** `0x62.0` bit 5 clear: disabled (`0x62.5` = `00`, `0x62.6` = `08`, `0x62.7` = `04`, `0x62.12` = `09`, `0x62.17` =
+  `20`), from any state. Bit 5 set starts a disabled synthesiser only with bit 6 or bit 7 also set (`30` after `10`: still
+  disabled, 3 of 3); an enabled one stays enabled at `30` (3 of 3 from `70`, 3 of 3 from `b0`). `b0` gives `0x62.5` = `a4`
+  with `0x62.17` = `20` and `0x62.7` `00`, `01` or `03`. 72 runs, three starting states. This corrects the reading of E243,
+  which took bits 7:5 as one decode.
+- **Search trigger.** The value before must have bit 5 clear (16 of 16 such values, 3 runs each; none of the 16 with bit 5
+  set), and the value written must be `e0` (`e1` to `e7`: `a4`, 6 of 6 each).
+- **Result.** 200 searches after a cold start: `84` 93 times, `82` 65, `88` 42; status after each `0x62.6` = `0c`, `0x62.7`
+  = `03`, `0x62.12` = `04`, 200 of 200. Finished at the first read, 14 ms after the trigger (6 runs). The same code in 200
+  reads afterwards. 60 searches without a cold start between them: `84` 27, `82` 25, `88` 8. A pause of up to 3 s before the
+  trigger, and the modem clock words forced on (the open item of E243), change nothing.
+- **`0x63.3` bits 3:0 set the result** (bits 7:4 must be 0, else `00`): `8` (reset) the three codes, `9` `81`, `a` `6f`, `b`
+  `56`, `c` `40`, `d` `2b`, `e` `17`, `f` `04`; `0` `00`, `1` `a0` or `88`, `2` `5f`, `3` `55`, `4` `2b`, `5` `06`, `6` `e3`, `7`
+  `84` or `c2`. Two searches per value, all 256 values.
+- Other registers at all 256 values, two searches each: `0x63.1` bit 0 clear gives `5f`, bits 1:0 = `01` gives `00`;
+  `0x63.0` bit 1 clear gives `00`, bits 3:2 other than `10` give `be` or `bf` in 56 of 192 searches; `0x63.2` bit 0 set gives
+  `00`; `0x62.3` bit 6 clear gives `00`, bit 1 set gives `7a` to `7e`; `0x62.11` bit 6 set gives `00`; `0x62.15` bits 6:5 =
+  `00` gives no search (`a4`, `a5`). Ten more registers at 16 values each: no effect, except `0x63.4` (`be` and `b8` once each).
+- Two changes together (4 searches each): `0x63.3` bits 1 and 2 give `17`; `0x62.3` bit 1 lowers the result by 5 to 10
+  wherever `0x63.3` puts it; `0x63.1` bit 0 clear gives `5f` against everything.
+
+**The example** (`e245-c6-example.txt`, `tools/trace/e245_example.py`, esptool only): bus bring-up, cold start, both
+synthesiser blocks read, one search, one forced code. Three runs on three connections, search results `84`, `84`, `82`.
+
+**INFERRED.**
+- Bit 26 of `PMU_RF_PWC` is the reset of block 0x69, active when clear, and it is only effective with the block powered.
+- Block 0x61 produces a bias that 0x6A and 0x63 need, and `0x6A.2` bit 3 gates what 0x6A passes to the synthesiser.
+- The search is a closed loop: its result moves in even steps of 0x12 to 0x19 with one 3-bit field, over the whole range of
+  the code. It ends on a last step that noise decides and does not track afterwards.
+- The writes that end the connection reset the chip or stop its clock. `0x66` bits do not, because download mode runs
+  from the crystal (`PCR_SYSCLK_CONF` clock select field 0).
+- A reset that restores one changed bit of a register restores the register (the supply, PLL and bias blocks).
+
+**Not measured:** a carrier or any frequency, so whether any code is right for a channel and which register selects the
+channel; the memory-mapped front end of this chip (it reads zero from the host); the 30 supply bits; whether the mask
+ROM writes an analog register before download mode; which of reset, brown-out or clock loss ends the connection; a new
+calibration of the system PLL; what the forced code of 0x61 does; blocks 0x67 and 0x6B with the radio running; two bits
+changed together beyond the five pairs; a second board.
+
+### E246 -- S3: every analog register and front-end bit against a live receiver; two bus masters; the DC codes and the imbalance correction (2026-12-29)
+
+Setup: ESP32-S3 rev v0.2 (MAC e8:3d:c1:xx:xx:xx), over the board's UART bridge. Three states. (a) Download mode straight
+after a reset through the bridge, `tools/phy_poke.py`, no firmware. (b) `fw/poke` (ESP-IDF v5.4.4) at rest: `m`, the four
+analog power bits set by us, no vendor radio call. (c) `fw/poke` with the vendor receive test live (`m`, `x i`,
+`x r 14 0`, vendor PHY `phy_version 711`), samples by the capture engine of E225 through command `g` as in E244. New
+firmware commands `i BLOCK REG [VALUE]` (one analog-bus transaction on the chip) and `j` (every analog block read once).
+Scripts `tools/trace/e246_s3.py`, `tools/trace/e246_tables.py`. Every value written is ours; what a register held while
+vendor code ran is restored and not recorded, a bit test says "inverted", and state comparisons give bit positions only.
+Raw output `docs/reference/e246-s3-*.txt`. Written up as `docs/chips/esp32s3-analog.md`.
+
+**MEASURED, the bus.**
+
+- **Two masters.** With bits [16:4] of `ANA_CONFIG2` (`0x6000E048`) clear every block answers on the command word
+  `0x6000E004` and none on `0x6000E000`. One bit set moves exactly one block to `0x6000E000`: bit 4 `0x64`, 5 `0x63`,
+  6 `0x67`, 7 `0x62`, 8 `0x6B`, 9 `0x6A`, 10 `0x6D`, 13 `0x65`, 14 `0x66`, 15 `0x61`, 16 `0x69` (the published
+  `ANA_SAR_CFG2_M`). Bits 11 and 12 hold and move nothing; [31:24] do not hold. After ESP-IDF's start-up code bits [16:8]
+  and [6] read one, so `0x6000E004` alone reaches only `0x62`, `0x63`, `0x64` from firmware. A second run of this part
+  at the end of the session gave the same output line for line.
+- **Block `0x61` is selected by `ANA_CONFIG` bit 22**, outside the published field. It is clear after reset (E178's
+  "answers under any select bit"); with the vendor receive test live it reads one and the block reads `ff` until it is cleared.
+
+**MEASURED, at rest.**
+
+- **Every analog register, bit by bit, from download mode** (154 registers): power-on values equal those of the other
+  S3 board (E208 to E210) in every register that holds a bit. Status registers that differ: `0x61.4` (`49`, `81`, `7c`
+  over three resets here; `52` there), `0x66.8` (`c2`; `c1`), `0x6A.5` (`0b`; `11`), `0x6D.11` and `0x6D.12`. `0x63.3`
+  bit 5 reads one and does not hold a zero. Block `0x67` has 57 registers, all bits hold. Inverting `0x61.5` bit 0 or
+  `0x61.8` bit 1 stops the loader answering (twice each).
+- **Couplings** (firmware at rest, each holding bit inverted alone, 3 of 3; observers: every analog register, 128
+  front-end words, 64 RF words, 16 words of `0x6001D000`): 1115 bits, 34 move another register, 1080 none. All 34 end in
+  a status register: `0x62.6` and `0x62.12` (from `0x62`, `0x63`, and from `0x6A.0` [2], `0x6A.1` [2:1], `0x6A.7` [0]),
+  `0x66.8` (15 bits of `0x66`: the published `OR_LOCK` drops when a divider bit changes), `0x6A.5` [5], `0x6D.12` [0].
+  `0x61.6` [6] (published `I2C_ULP_EXT_CODE`) changes what every register of `0x63` reads. Blocks `0x64`, `0x65`, `0x67`,
+  `0x69`, `0x6B`: 720 bits, nothing follows. No analog bit moves a front-end or RF word. Five bits stop the firmware:
+  `0x61.0` [0], `0x61.5` [4], `0x61.8` [1], `0x6A.4` [2], `0x6D.6` [4] (published `EXT_DIG_DREG`).
+- **Front-end words as causes**: ten single-bit hits on `0x62.5` in four words, all withdrawn after a 12-round check
+  (the register reads `00` instead of `7f` about one read in four by itself).
+- **Holding bits of the memory-mapped pages**: front end 86 of 128 words, RF page 229 of 1024, `0x6001D000` 35 of 64.
+
+**MEASURED, receiver live, channel 14, one bit inverted alone.** A change counts when the same statistic leaves its
+baseline range four times in four. Analog blocks: 1110 bits, 56 changes, 98 that left the range once, 953 none, 3 stop
+the firmware. Front-end page: 2432 bits, 48 changes, 287 once, 2097 none. RF page below `+0x400`: 2577 bits, 17 changes,
+286 once, 2274 none. The analog and front-end hits were run again on channel 1: of 88 above the reporting thresholds,
+84 again. Not claimed: `0x62.1` [6] (+27 dB once, not again in three passes).
+
+- **Receive chain, block `0x64`**: `0x64.5` [4] and `0x64.8` [2] each take the gain index from 76 to 0 and the noise down
+  16 to 24 dB with a flat spectrum; `0x64.5` [1] noise down 12 to 17 dB; `0x64.5` [0] DC of Q by -45 to -49; `0x64.4` [3]
+  noise down 4 dB; `0x64.9` [7] I larger than Q by 23 to 40%.
+- **Block `0x65`**: six of the eight bits of register 0 act, differently on I and Q: [2], [5] noise down 13 to 25 dB;
+  [1], [3], [6] DC of Q by -31 to -54; [4] DC of I by +36 to +40; [6] also I-Q correlation -0.15 to -0.58.
+- **Block `0x67`**: `0x67.2` [5] noise down 15 to 20 dB; `0x67.36` [2:0] move the DC (I +32, Q +29; I -8, Q -21; I -18,
+  Q -41); `0x67.4` [4] noise +1.2 to +1.7 dB. In each of the three sixteen-entry runs (4 to 19, 20 to 35, 36 to 51) only
+  the first register acts. Registers 28 to 31: nothing, as in E244.
+- **Block `0x6A`**: 14 of 50 bits tested; `0x6A.1` [3], `0x6A.7` [1:0] noise down 12 to 14 dB; `0x6A.1` [1] noise up
+  6 dB; `0x6A.1` [2] I-Q correlation -0.30 to -0.34.
+- **Block `0x66`**, against its published names: `RSTB_DIV_ADC` stops the samples; `DIV_CPU` flattens the spectrum.
+- **Blocks `0x69`, `0x6B`, `0x6D`**: no bit of 72, 88 and 92 changes the samples.
+- **Front end `+0x078`, two DC offset codes**: bits [10:2] move the mean of Q by 3, 7 to 9, 12 to 15, 27, 54, 111, 222,
+  445 counts and to the rail; bits [21:13] the mean of I by 2, 3 to 6, 10 to 13, 20, 41, 84, 166, 333 and to the rail.
+  The Q steps are the same with `+0x104` [28] inverted (bits 2 to 9).
+- **The imbalance correction, measured with those steps**: with `+0x07C` [27] inverted the I steps are 28, 55, 112, 224,
+  444 and leave Q alone; with it as found they are 20, 41, 84, 166, 333 with up to 35 of the opposite sign in Q. The correction
+  multiplies I by 0.75 and adds -0.08 of it to Q on this board and boot; Q passes unchanged.
+- **Other front-end bits**: `+0x078` [28], [29] I-Q correlation by -0.15 to -0.20, [30] I/Q deviation ratio 1.0 to 0.55;
+  `+0x070` [20] as `+0x07C` [27]; `+0x074` [8:3] raise the noise and move the mean of Q only, [17:12] of I only;
+  `+0x088` [22:19] noise down 2.3, 4.6, 7.6, 16 dB, [23] up 18 to 31 dB; `+0x100` [21:20] widen the spectrum;
+  `+0x058` [0] noise up 30 to 36 dB; samples stop with `+0x070` [28], `+0x08C` [26], `+0x110` [9], [15], [26]. With
+  `+0x104` [0] held inverted, `+0x104` [28] and `+0x110` [22], [23], [26] do nothing.
+- **RF page** (one pass): the gain index moves with `RF+0x13C` [21:19] (+2, -4, -8), `RF+0x038` [11], [15], [16] (-30),
+  `RF+0x028` [25], `RF+0x02C` [23], `RF+0x0F8` [25], `RF+0x1B0` [26]; it goes to 0 with `RF+0x05C` [22:21], `RF+0x0B4` [25]
+  and `RF+0x0B8` [0], the last with no other change; `RF+0x0B8` [2] stops the samples.
+
+**MEASURED, states and channels (positions only).** In one boot, init, receive on channel 6, stop, tone on channel 6:
+setting the channel changes `0x62.1`, `0x62.5`, `0x63.3` [1:0], `0x63.4`, `0x63.5`, `0x6B.1` [1], `0x6B.2` [2:1],
+front end `+0x024` to `+0x030`, `+0x11C` [12:9]; the stop changes only `RF+0x06C`; the tone changes no analog-bus
+register, and in the front end `+0x000` [26], `+0x040`, `+0x0C0` [31], `+0x104`, `+0x110` [30], [17:16] and
+`+0x118` to `+0x128`. Across channels 1, 6, 11, 14: `0x63.4` and `0x63.5` take four distinct readings, as do `0x62.1`
+and the four front-end words.
+
+**INFERRED.**
+
+- `0x63.4` and `0x63.5` hold the channel's divider; `0x62.1` is its start code.
+- The three runs of sixteen registers in `0x67` are tables indexed by a gain step, entry 0 in use at gain index 76; the
+  third is a DC offset per step.
+- `0x64.5` [4] and `0x64.8` [2] are enables of the receive chain; `0x65.0` sets the converters' clocks; `0x6A` and
+  `0x61.6` carry bias shared by the synthesiser and the receive chain; `0x6B` belongs to the transmitter.
+- The receiver's gain is decided in the RF page; `RF+0x13C` [21:19] and `RF+0x0B8` [0] are the bits to try for holding it
+  at a chosen index.
+- The receive/transmit turn is done in the front-end page alone.
+
+**HW QUIRK.** The noise deviation in counts differed from boot to boot at the same gain index (I 12, Q 6; then 7.4 and
+6.2; 16.5 and 16.5 in E244), steady within a boot. Every comparison above is within one boot.
+
+**Not measured:** any frequency (noise statistics do not change with it); anything on the transmit side; any gain index
+but 76, so entries 1 to 15 of the `0x67` tables; bit combinations and field values; where the two coefficients of the
+imbalance correction are stored; what `+0x074` is; a second pass over the RF page, its 137 holding words above `+0x3FC`,
+and `0x6001D000` against the receiver; `0x6A.4` and `0x6D.6` with the receiver live (one bit of each stops the
+firmware); the direction of any effect; another silicon revision; the core revision of this board.
+
+### E247 -- Two boards: the synthesiser's frequency word, whole part and coarse code on the S3 and the C6; which blocks set the transmit level (2026-12-29)
+
+`MEASURED`, ESP32-S3 rev v0.2 (MAC e8:3d:c1:xx:xx:xx) and ESP32-C6 rev v0.2 (MAC ac:eb:e6:0c:8e:40), both with a 40 MHz
+crystal, a hand's width apart on one desk, antennas as fitted. Both ran `fw/poke` (ESP-IDF v5.4.4) with the vendor PHY
+library started by ESP-IDF's public RF test calls (`x i`, then `x r`, `x o` or `x t`). Tool `tools/trace/e247_freq.py`; raw
+output `docs/reference/e247-*.txt`. This fills the "no frequency, no transmit side" gap of E243 to E246. Every value written
+is ours; what a register held under the vendor's call is restored and not printed (a single-bit result says "inverted" and
+gives its shift without sign). Firmware changes: `i` and `j` now also on the C6 (the bus of E243 and E245, every word put
+back); `g N DIV STEP` on the S3; `x o CHAN BACKOFF` and `x b K POWER` pass the call's third argument; `x g` prints the level.
+
+**The instrument** (`e247-method.txt`, `e247-level.txt`)
+- The C6 sends a single tone at a Wi-Fi channel's centre (`x o CHAN 50`: 20 dB backoff, published as 0.25 dB a unit). The
+  S3 runs the receive test (`x r 6 0`) and captures 16380 samples at 80 MS/s (E225). The offset, S3 carrier minus tone, is
+  measured in three captures: a rough value from the lag correlations, then twice the samples turned back by the value so
+  far on the chip and summed over segments of 64 and 1024 samples, the phase from segment to segment giving the rest.
+- Check: tone on channels 4, 5, 6, 7, 8 with the S3 on 6: +10019.63, +5019.78, +20.14, -4979.46, -9979.15 kHz, ten
+  measurements each within 0.08 to 0.43 kHz. The channels are 5000.0 kHz apart within 0.4 kHz. The constant is the
+  difference of the two crystals: 20 kHz here (8 ppm), between 20 and 31 kHz over the session.
+- `HW QUIRK` of the instrument: the receiver's gain control puts the tone at full scale and 2 to 10% of the samples clip.
+  The lag correlations alone are then off by up to 40 kHz, in a pattern repeating every 2.5 MHz of offset; a first pass
+  that used only them showed register weights that were not binary and was discarded. The narrow sums are not affected.
+- A carrier that leaves the passband is looked for on Wi-Fi channels 1 to 14 of the other board. It counts when two or
+  more channels see it and agree within 200 kHz; a locked carrier agrees within 0.5 kHz.
+- Level: the tone call's backoff stepped from 14 to 28 dB moved the S3's gain index from 40.0 to 51.4, so one step of
+  the index is about 1.2 dB there. `HW QUIRK`, not explained: at backoff 8 to 12 dB, and at 30 and 32 dB, the index reads
+  27 to 29 and the offset 70 to 75 kHz higher.
+
+**S3 synthesiser against the tone** (S3 receiving on channel 6; `e247-s3-bits.txt`, `e247-s3-word-bits.txt`, `e247-s3-word.txt`,
+`e247-s3-coarse.txt`, `e247-s3-abs.txt`, `e247-s3-n.txt`)
+- **Frequency word.** `0x63.4` and `0x63.5` are one 16-bit binary fraction of 30 MHz, `0x63.4` the high byte. Single bits
+  of `0x63.4` [0] to [6]: 117.1, 234.4, 468.7, 937.5, 1875.0, 3750.0, 7500.0 kHz; of `0x63.5` [0] to [7]: 0.4, 0.9, 1.8, 3.7,
+  7.3, 14.6, 29.3, 58.6 kHz. Our codes: `0x63.4` `00` to `aa` every fifth, 585.9 to 586.0 kHz per five codes; `0x63.5` `00`
+  to `ff` every seventeenth, 116.6 kHz over 255 codes. The first capture after a write already reads the new frequency.
+- **Absolute.** Word `8000` written by us after the receive call for channels 1, 3, 6, 9, 11, 13, 14: the carrier is at
+  2415.031, 2415.031, 2445.031, 2445.031, 2475.032, 2475.032, 2475.032 MHz, seen from 5 to 8 tone channels that agree
+  within 0.4 kHz. With the crystal difference of that hour (31 kHz): 30 MHz x 80.5, 81.5, 82.5.
+- **Whole part.** `0x63.3` [0] inverted on channel 6 with the coarse code `0x62.1` at our `c9` to `e1` (every third): carrier
+  2415.030 MHz, locked (spread 0.0 to 0.1 kHz), 30.000 MHz lower. `0x63.3` [1] inverted on channel 1 with the coarse code
+  at `a2` to `b7`: 2475.030 MHz (spread 0.8 to 2.7 kHz), 60.000 MHz higher. So carrier = 30 MHz x (80 + `0x63.3`[1:0] +
+  word / 65536). Without the coarse code moved, either bit inverted leaves the loop out of lock.
+- **Fraction switch.** `0x63.0` [3] inverted: the carrier moves by 6999.7 kHz on channel 6 and 2000.0 kHz on channel 11,
+  locked: to 2430 and 2460 MHz, 30 MHz x N.
+- **Lock range.** Word from `0000` (2430.0 MHz) to `aa00` (2449.9 MHz) on the channel-6 state: locked; from `af00` the
+  carrier stays near 2450 MHz and wanders by 5 to 86 kHz. Coarse code `0x62.1`, our codes every second: `b8` to `d2`
+  locked with the offset within 0.3 kHz; outside, about 1.45 MHz a code, lower for a higher code, wandering by 7 to 66 kHz
+  (`b6` +2.6 MHz, `b2` +8.6, `d4` -3.0, `de` -17.4).
+- **Single bits** (120 holding bits of `0x62` registers 0 to 4, 8 to 11 and `0x63` 0 to 5, one pass): 85 move the carrier by
+  less than 1 kHz and its level by less than 2 dB. Carrier not found between 2400 and 2496 MHz: `0x62.0` [5], `0x62.1` [7],
+  `0x62.3` [5]. Not locked, 4 to 32 MHz away: `0x62.1` [4], [5], `0x62.2` [3], `0x63.0` [1], [4], `0x63.1` [1], `0x63.2` [0],
+  `0x63.3` [0] to [7], `0x63.4` [7]; most land 12.6 to 12.9 or 24.0 to 24.2 MHz from the channel. All return within 1 kHz.
+- **Forced code** `0x62.2`, our values: [7] set with `0` to `b` in [3:0], and `00` to `0f`: no change. [7] set with `c` to `f`:
+  0.2, 1.6, 3.3, 4.2 MHz away and not locked. `10` to `1f`: no tone in the passband.
+- `0x63.3` written whole with `28` to `2f`: carrier 23.7 to 23.9 MHz below the channel, not locked, seven of eight.
+
+**C6 synthesiser, the C6 sending the tone on channel 5** (`e247-c6-bits.txt`, `e247-c6-word.txt`, `e247-c6-abs.txt`, `e247-c6-coarse.txt`)
+- **Frequency word.** The same two registers, with a unit of 60 MHz. Single bits of `0x63.4` [0] to [6]: 234.3, 468.7, 937.4,
+  1875.0, 3749.9, 7499.9, 14999.8 kHz; of `0x63.5` [1] to [7]: 1.9, 3.7, 7.3, 14.7, 29.3, 58.6, 117.2 kHz. Our codes:
+  `0x63.4` `28` to `dc` every fifth, 1171.8 to 1171.9 kHz per five codes; `0x63.5` 233.6 kHz over 255 codes.
+- **Absolute.** Word `8000` after the tone call for channels 1, 3, 6: 2429.969, 2429.970, 2429.970 MHz, seen from 6 to 8 S3
+  channels within 0.4 kHz: 60 MHz x 40.5 less the crystal difference. After the call for channel 9: near 2430.2 MHz, not
+  locked. Channels 11, 13, 14: no steady carrier.
+- **Lock range.** Word `2800` (2409.4 MHz) to `dc00` (2451.6 MHz) on the channel-5 state: locked, 42 MHz. Coarse code
+  `0x62.1`, our codes every fourth: `a4` to `b8` locked within 0.3 kHz; `a0` 8.0 MHz and `9c` 14.2 MHz higher, `bc` 9.4 MHz
+  lower, not locked. E245 saw no effect of `0x62.1` at rest.
+- **Single bits** (152 bits of `0x62` registers 0 to 4, 8 to 11, 15, 16, 18 and `0x63` 0 to 6, one pass): 114 under 1 kHz and
+  2 dB. Carrier gone: `0x62.0` [5], `0x62.1` [7:4], `0x62.2` [4], `0x62.3` [6], `0x62.16` [0], [1], [3], `0x63.0` [2], [3],
+  `0x63.2` [0], `0x63.3` [6], [7], `0x63.4` [7]. Not locked: `0x63.0` [1], `0x63.1` [1], `0x63.3` [0] to [5].
+- `0x63.3` [3:0], our values `0` to `f`: only `8`, the reset value, keeps the carrier; the others put it 9 to 14 MHz away,
+  wandering by 84 to 1730 kHz. `0x62.2` with [7] set and every code in [3:0]: no change (under 0.2 kHz).
+
+**Transmit level** (`e247-c6-tx.txt`, `e247-s3-tx.txt`)
+- **C6**, tone as above, the measure being the S3's gain index (360 bits of `0x6B` registers 0 to 15 and `0x67` 0 to 31, one
+  pass): `0x67.0` [6] +8.6 steps (about 10 dB weaker); `0x6B.3` [3] +3.4, `0x6B.4` [2] +3.3, `0x6B.11` [0] -2.7, `0x6B.6` [1]
+  -2.4, `0x6B.6` [5] +2.2, `0x6B.3` [7] +2.0, `0x6B.7` [7] +1.7, `0x6B.2` [7] +1.6, `0x6B.4` [3] -1.5, `0x6B.7` [2], `0x6B.6` [4],
+  `0x67.2` [5] +1.1 to +1.2, `0x6B.6` [6] -1.0. The rest under one step. No bit moved the frequency (under 0.2 kHz).
+- **S3**, sending 1 Mbit/s packets on channel 14 (`x t 14 0 64 0`), the C6 receiving (`x r 14 0`) and reporting the mean
+  level of the good packets of a 0.6 s window by the test call's own figure; ten windows with nothing written all -22.0 dBm.
+  A change of 1 dB or more was tried twice more. 18 of the 88 holding bits of `0x6B` change the level, 3 of 3: register 1
+  [3] -1.9, [5] -1.3, [6] -2.8; register 2 [2] -1.0, [3] -3.6, [5] -1.3, [6] -1.7; register 4 [2] -2.3, [3] +1.6;
+  register 5 [3] -1.4; register 6 [1] +2.0, [4] -2.0, [5] -3.7; register 7 [2] -1.0, [3] -3.4, [6] -3.5, [7] +1.7;
+  register 8 [3] -3.1 dB. `0x67.0` [6] -17.8 dB; `0x67.2` [3] -11.3 dB; `0x67.2` [5]: no good packet in three windows.
+  `0x67` registers 28 to 31 (32 bits), the other bits of registers 0 to 3, front end `+0x014` to `+0x030` and `+0x184` to
+  `+0x1bc` (each byte inverted whole): under 1 dB. Front end `+0x180` lowest byte inverted: -20.6 dB.
+
+**INFERRED.**
+- Both chips lock an oscillator to the crystal with a fractional divider; the unit is three quarters of the crystal on
+  the S3 and three halves on the C6. `0x62.1` is the oscillator's coarse code on both.
+- The registers of the S3 bring-up's second calibration (`0x6B.1`, `0x6B.2`, E209) are transmit trims, and `0x67.0` [6], the
+  mode bit of its third, acts on the transmitter. This settles the open reading of E244.
+- The two places an unlocked S3 carrier goes to are the ends of what the loop can pull.
+
+**Not measured:** a carrier from our own cold start with no vendor call (E208, E243); the whole part on the C6 and its
+value above 2460 MHz; `0x63.3` [7:2] on the S3 and N = 83; the frequency word during transmit on the S3 and during
+receive on the C6; the oscillator's own frequency; the spectrum of what is sent (carrier leak, image, harmonics), so
+what the S3's quartet `0x67.28` to `0x67.31` corrects; the direction of each single bit; a second pass of the single-bit
+sweeps; another temperature, a second board of either kind, the C3, C5 and S31.
+
+**Reading the raw files:** in `e247-s3-n.txt` the baseline was taken with the tone out of the passband, so lines with
+a spread of MHz are noise; the locked codes are the consecutive lines with the same offset and a spread under 3 kHz.
+`e247-s3-word-bits.txt` repeats the two word registers of `e247-s3-bits.txt` with the three-capture measure (the first
+file's sweep used two captures, and its `0x63.4` [2] and [3] read 6 and 3 kHz high).
+
 ### E250 -- C5: receive works without esp_btbb_enable() from a strong sender; any one of four baseband words brings the weak ones back (2026-12-24)
 
 `MEASURED`, ESP32-C5 rev v1.0, own firmware `fw/poke` (ESP-IDF v6.1.1), own writes only, no sniffer: the detector is the
