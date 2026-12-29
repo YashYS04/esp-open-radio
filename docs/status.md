@@ -239,6 +239,8 @@ rely on their code or documentation, and we are not affiliated with them; this p
 our own captures and measurements (`CONTRIBUTING.md`). The one exception is the Wi-Fi register
 exploration in `docs/open-phy-register-map.md`, which took esp32-open-mac's published register names
 for the original ESP32 as claims to test, and lists a function only where our own board showed it.
+The same document took the register addresses of the sample capture engine on the S3 and S31 from the
+ESP-SDR project's documentation (ESPARGOS/esp-sdr), again as claims to test (E223, E224).
 As far as we know there is no other open link layer for the C3's RW-BLE core, but we have not proven
 that none exists. Apache NimBLE's own controller targets Nordic chips only.
 

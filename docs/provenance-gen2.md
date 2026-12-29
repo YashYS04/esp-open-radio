@@ -23,7 +23,7 @@ An earlier version of this page listed the first two as never used. That was wro
 
 | input | exactly what | where it is |
 |---|---|---|
-| Symbol table and disassembly of Espressif's C5 controller library | Static facts: library and symbol names, how many ROM symbols the image binds, and which address ranges the library touches. Committed 2026-12-01, before E213 measured the MAC block | [`chips/esp32c5-ble-controller-requirements.md`](chips/esp32c5-ble-controller-requirements.md), marked as such. The ledger row for the MAC block (E213) rests on the published reset bits, not on that list |
+| Symbol table and disassembly of Espressif's C5 controller library | Static facts. From the symbol table: library and symbol names, and how many ROM symbols the image binds. From the disassembly: which address ranges the library touches. Committed 2026-12-01, before E213 measured the MAC block | The symbol-table facts are in [`chips/esp32c5-ble-controller-requirements.md`](chips/esp32c5-ble-controller-requirements.md), marked as such. The address-range list was removed from that file on 2026-12-28, because `CONTRIBUTING.md` allows no disassembler output in files; it remains in the git history and in v0.1.0. The ledger row for the MAC block (E213) rests on the published reset bits, not on that list |
 | A third-party write-up: the capture path in the ESP-SDR project's documentation (ESPARGOS/esp-sdr) | Register addresses, taken as claims to test | E223 (S3) and E224 (S31), in [`measured-behaviour.md`](measured-behaviour.md) |
 | Values the vendor radio library left in registers | Written back to a cold ESP32-S3 to find what its receive path depends on. S3 only, and not controller code | E232 and its raw output |
 

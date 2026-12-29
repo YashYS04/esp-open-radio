@@ -16,8 +16,10 @@ What was done, plainly:
   (E45 to E99 in `docs/measured-behaviour.md`). Replacing them with our own
   measurements is tracked in issue #3.
 - A few static facts about the stock ESP32-C5 controller in
-  `docs/chips/esp32c5-ble-controller-requirements.md` come from its symbol table
-  and disassembly, and are marked as such there.
+  `docs/chips/esp32c5-ble-controller-requirements.md` come from its symbol table,
+  and are marked as such there. A list of address ranges read from its
+  disassembly was in that file until 2026-12-28 and has been removed
+  (`docs/provenance-gen2.md`).
 
 Other projects' reverse-engineering work is listed under "Related work" in
 `docs/status.md`. If you build on one in a PR, say so, and back the claim with
