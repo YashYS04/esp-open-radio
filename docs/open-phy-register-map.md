@@ -675,6 +675,36 @@ with no radio path on, every word it writes is zero. With the vendor receive tes
 
 This section covers E244, E246, E247, E248 and E249. Sections 5.1 to 5.3 are the earlier host measurements (E181, E208 to E210).
 
+**Table 5-8a: The analog side in plain words.** One row per block. MEASURED means the role follows from an effect
+measured on air; PUBLISHED that ESP-IDF names it; GUESS that it is our reading of the evidence and nothing measured
+separates it from another reading. The last three columns count the block's writable bits: those with an effect in at
+least one on-air test (the receiver's samples, E246; the carrier's frequency and level, E247; the level of a sent
+packet, E247; the vendor's transmitted tone, E249), those tested with none, and those not tested. The tests ran on
+top of the vendor's bring-up, one bit at a time. Counted by `tools/trace/e268_tables.py` from the raw files.
+
+| Block | What it does | How sure | Evidence | Effect | None seen | Not tested |
+|---|---|---|---|---|---|---|
+| `0x62` | Synthesiser: the oscillator. Its enable, its coarse tuning code, the search that finds the code | MEASURED | carrier moves 1.45 MHz a code and vanishes without the enable (5.6.3.6); the code follows our target from a cold start (5.6.6.8) | 9 | 63 | 0 |
+| `0x63` | Synthesiser: the divider that sets the frequency. A 16-bit fraction and a whole part, in units of 30 MHz | MEASURED | every bit of the word moves the carrier by its binary weight, to 0.1 kHz (5.6.3.6) | 27 | 21 | 0 |
+| `0x64` | Receive chain between antenna and converter: amplifier, mixer, filter. Which bit belongs to which stage is not separated | GUESS for the stages; MEASURED that it is receive only | 7 bits change received samples, none changes a transmitted tone; power bit named `RFRX_PBUS_PU` (5.6.4.1) | 7 | 73 | 0 |
+| `0x65` | Clocks of the two converters, receive and transmit | GUESS, well supported | 7 bits change received samples; 5 bits of register 0 take the transmitted tone away; power bit named `CKGEN_I2C_PU` (5.6.4.2, 5.6.6.8) | 7 | 17 | 0 |
+| `0x67` | Tables and trims: three tables of sixteen entries looked up by the receive gain index, and a few mode bits used by receive and transmit | MEASURED for entry 4 of the third table and for five bits; GUESS for the rest of the tables | one entry acts at the gain index that selects it (5.6.6.7); `0x67.0` [6], `0x67.2` [3], [5] cost a sent packet 11 dB or more (5.6.4.4) | 8 | 448 | 0 |
+| `0x6A` | Bias and references for the radio blocks | GUESS, well supported | 14 bits change received samples, `0x6A.1` [3] takes the transmitted tone away, two bits reach the synthesiser's status at rest (5.6.5.4, 5.6.3.3) | 14 | 36 | 0 |
+| `0x6B` | Transmit amplifier chain: gain and bias trims | MEASURED that it is transmit only; GUESS which stage | 18 bits move a sent packet's level by 1 to 3.7 dB, none changes received samples; power bit named `TXRF_I2C_PU` (5.6.4.4) | 18 | 70 | 0 |
+| `0x61` | Low-power bias and the brown-out detector | PUBLISHED | `regi2c_lp_bias.h`, `regi2c_brownout.h`; 5 bits change received samples; three registers hold a bit that stops the chip (5.6.5.1) | 5 | 51 | 0 |
+| `0x66` | System PLL: the 480 MHz clock of the digital side, and the divider that clocks the receive converter | PUBLISHED | `regi2c_bbpll.h`; `RSTB_DIV_ADC` stops the converter, `BBADC_INPUT_SHORT` shorts its input (5.6.5.2, 5.6.6.7) | 8 | 64 | 0 |
+| `0x69` | SAR converters (the ADC pins) and the temperature sensor. Not part of the radio | PUBLISHED | `regi2c_saradc.h`; no bit acts on the receiver or on a tone | 0 | 72 | 0 |
+| `0x6D` | Regulators of the digital supplies | PUBLISHED | `regi2c_dig_reg.h`; no bit acts on the receiver or on a tone; one register holds a bit that stops the chip | 0 | 92 | 0 |
+| all eleven | | | | 103 | 1007 | 0 |
+| Front end, `0x60006000` | Digital side of both paths: receive DC and I/Q corrections and level, the transmit baseband's level fields, the test tone, and the port that switches transmit | MEASURED | 48 bits change received samples (5.6.6.1); 40 move the transmitted tone (5.6.6.8) | | | |
+| RF page, `0x6001C000` | Receive gain control: the gain index and what it is looked up in | MEASURED for the index, GUESS for the tables | 17 bits change received samples, most through the gain index (5.6.6.6); none moves a transmitted tone | | | |
+| The 40 MHz crystal | Reference of both PLLs | not found | no register that trims it has been identified on this chip | | | |
+
+"None seen" is not "does nothing": a bit can act only together with another, only in a state not tested (another
+channel, another gain index, transmit at full power), or below the thresholds (4 of 4 runs outside the noise range for
+the receiver, 1 kHz or 2 dB for the carrier, 1 dB for a packet, 6 dB for the tone). The sign of a bit is not recorded
+where the vendor's code held the register.
+
 #### 5.6.1 Overview and scope
 
 This section describes the analog side of the ESP32-S3 radio as far as it has been measured: the eleven blocks on the
@@ -1872,6 +1902,7 @@ Each entry is in the measurement record (`docs/measured-behaviour.md`) with its 
 | E247 | Carrier frequency against the synthesiser registers, with an ESP32-C6 as tone source; transmit level against block `0x6B`, with the C6 as receiver | 5.6.3.6, 5.6.4.4, 5.6.8.5 |
 | E248 | From our own cold start with no vendor PHY call: the baseband switch, the gain index held, what acts on the converter's samples, DC codes by our own search; no signal received. Second pass of the single-bit carrier sweep | 5.6.6.7, 5.6.7.6, 5.6.8.6 |
 | E249 | Towards a carrier from our own cold start: the second board as an energy meter, the cold synthesiser against our frequency word, every bit against the vendor's tone, group searches, and the tone state's contents written into three other states; no carrier | 5.6.6.8 |
+| E268 | Counts per block of bits with a known effect (Table 5-8a), from the raw files of E246, E247 and E249 | 5.6 |
 
 #### 5.6.10 Files
 
@@ -2785,7 +2816,31 @@ The register list is Table A-4 in Appendix A.
 
 ### 6.6 Analog side: analog bus, power bits, nine analog blocks and the synthesiser
 
-This section covers E243, E245 and E247. It supersedes the notes of Sections 6.1.1 and 6.2 that say the analog defaults are not measured.
+This section covers E243, E245, E247, E249 and E268. It supersedes the notes of Sections 6.1.1 and 6.2 that say the analog defaults are not measured.
+
+**Table 6-9a: The analog side in plain words.** One row per block. MEASURED means the role follows from an effect
+measured on air; PUBLISHED that ESP-IDF names it; GUESS that it is our reading of the evidence. The last three columns
+count the block's writable bits: those with an effect in at least one on-air test (this chip's receiver, E268; its
+transmitted tone's frequency and level, E247 and E268), those tested with none, and those not written at all. The
+tests ran on top of the vendor's bring-up, one bit at a time (Section 6.6.12). Counted by `tools/trace/e268_tables.py`.
+
+| Block | What it does | How sure | Evidence | Effect | None seen | Not written |
+|---|---|---|---|---|---|---|
+| `0x62` | Synthesiser: the oscillator. Its enable, its coarse tuning code, the search that finds the code | MEASURED | carrier vanishes without the enable and moves 1.6 MHz a code (6.6.4.2, 6.6.4.8); 5 bits take a received tone away (6.6.12) | 10 | 86 | 0 |
+| `0x63` | Synthesiser: the divider that sets the frequency. A 16-bit fraction in units of 60 MHz | MEASURED | every bit of the word moves the carrier by its binary weight (6.6.4.8) | 28 | 28 | 0 |
+| `0x6B` | Transmit amplifier chain: gain and bias | MEASURED that it is transmit only; GUESS which stage | 6 bits move the transmitted tone by 2 dB or more (12 by 1.2 dB), none changes what the receiver reads; power bit named `XPD_TXRF_I2C` (6.6.5, 6.6.12) | 6 | 98 | 0 |
+| `0x67` | A table of 32 bytes with mode bits for both paths | GUESS | `0x67.2` [5] takes the received signal away entirely, `0x67.24` [5] and `0x67.25` [5] cost it 8 to 22 dB, `0x67.0` [6] costs the transmitted tone 10 dB; 252 bits show nothing (6.6.5, 6.6.12) | 4 | 252 | 0 |
+| `0x6A` | Bias | PUBLISHED | `regi2c_bias.h`; one bit makes block `0x63` stop answering at rest (6.6.2.7); no single bit acts on air; four bits are published as a supply's code and were not written | 0 | 28 | 4 |
+| `0x61` | Low-power bias and the brown-out detector | PUBLISHED | `regi2c_lp_bias.h`, `regi2c_brownout.h`; one bit makes blocks `0x63` and `0x6A` stop answering (6.6.2.7); three bits end the connection | 0 | 61 | 3 |
+| `0x66` | System PLL: the clock of the digital side | PUBLISHED | `regi2c_bbpll.h`; no bit acts on the receiver or the tone | 0 | 72 | 0 |
+| `0x69` | SAR converter (the ADC pins) and temperature sensor. Not part of the radio | PUBLISHED | `regi2c_saradc.h`; no bit acts on the receiver or the tone | 0 | 64 | 0 |
+| `0x6D` | Regulators of the digital supplies | PUBLISHED | `regi2c_dig_reg.h`; no bit acts on the receiver or the tone; 26 bits are voltage codes and switches and were not written | 0 | 70 | 26 |
+| all nine | | | | 48 | 759 | 33 |
+| Receive amplifier, mixer, filter and the converters | On the ESP32-S3 these are blocks `0x64` and `0x65`. On this chip those ids do not answer (6.6.2.1) | not found | where this chip keeps them is not known; its memory-mapped front end is not mapped | | | |
+| The 40 MHz crystal | Reference of both PLLs | not found | no register that trims it has been identified | | | |
+
+"None seen" is not "does nothing": a bit can act only together with another or in a state not tested, and the
+receiver test has a blind spot of its own (Section 6.6.12).
 
 #### 6.6.1 Overview and scope
 
@@ -2822,7 +2877,9 @@ forces a code. Section 6.6.11 lists every register.
 | Carrier frequency against the registers | 60 MHz x (N + word / 65536), word in `0x63.4` and `0x63.5`; N = 40 below 2460 MHz; coarse code `0x62.1`; loop holds over 42 MHz | 6.6.4.8 | MEASURED (with the vendor's bring-up running) |
 | Blocks 0x6B and 0x67 against a transmitted tone | 12 bits of 0x6B and 2 of 0x67 change its level; none its frequency | 6.6.5 | MEASURED (with the vendor's bring-up running) |
 | A carrier from our own writes alone | none seen between 2401 and 2423 MHz after a cold start and one search; the rest of the band not looked at (Section 6.6.7.3, E249) | 6.6.7.3 | MEASURED (negative) |
-| The channel's integer part, receive | none | n/a | NOT MEASURED |
+| Every writable bit against this chip's receiver | 10 of 807 change its energy reading; the frequency word cannot show in this test | 6.6.12 | MEASURED (with the vendor's bring-up running) |
+| Blocks 0x61, 0x66, 0x69, 0x6A, 0x6D against a transmitted tone | 295 bits, none repeats an effect | 6.6.12 | MEASURED (with the vendor's bring-up running) |
+| The channel's integer part; received samples | none | n/a | NOT MEASURED |
 
 ##### 6.6.1.2 What this section does not replace
 
@@ -3615,6 +3672,7 @@ not measure.
 | E244 | Block 0x6B on the ESP32-S3 with the receiver running | 6.6.5 |
 | E247 | Carrier frequency against the synthesiser registers, and blocks 0x6B and 0x67 against a transmitted tone, with an ESP32-S3 as receiver | 6.6.4.8, 6.6.5 |
 | E249 | One look for a carrier after our own cold start and search, with the ESP32-S3 as receiver; this chip as an energy meter for the ESP32-S3 (`fw/poke` command `h`) | 6.6.7.3, 5.6.6.8 |
+| E268 | Every writable bit against the receiver's energy reading; blocks 0x61, 0x66, 0x69, 0x6A and 0x6D against a transmitted tone; counts per block | 6.6.12, Table 6-9a |
 
 #### 6.6.9 Files
 
@@ -3639,6 +3697,8 @@ Paths are relative to the repository, <https://github.com/simantic-dev/esp-open-
 | `docs/reference/e247-c6-bits.txt`, `e247-c6-word.txt`, `e247-c6-abs.txt`, `e247-c6-coarse.txt` | Synthesiser registers against the carrier |
 | `docs/reference/e247-c6-tx.txt` | Blocks 0x6B and 0x67 against the tone's level |
 | `tools/trace/e249_tx.py`, `docs/reference/e249-c6-search.txt` | E249: the look for a carrier from our own cold start |
+| `tools/trace/e268_c6.py`, `docs/reference/e268-c6-rx.txt`, `e268-c6-tx.txt`, `e268-c6-tx-check.txt` | E268: every bit against the receiver; five blocks against the tone, and the second and third trial of its rows |
+| `tools/trace/e268_tables.py` | E268: the counts of Tables 5-8a and 6-9a from the raw files |
 | `fw/poke` | The firmware of Sections 6.6.4.8 and 6.6.5; command `i` is the bus transaction of Section 6.6.2.4; command `h` (build with `sdkconfig.ed`) reads the energy on an IEEE 802.15.4 channel |
 
 Published sources used for names, all in ESP-IDF v5.4.4: `components/soc/esp32c6/include/soc/regi2c_bbpll.h`,
@@ -3850,6 +3910,79 @@ Registers 0 to 14; the others up to 15 read `00` and hold nothing. Field names: 
 | `0x6D.12` | `16` (status) | `0x00` | read only `0xFF` | none | n/a |
 | `0x6D.13` | `4e` | `0xF3` | not written (supply) `0x0C` | `XPD_RTC_REG` [2], `XPD_DIG_REG` [3] | nothing |
 | `0x6D.14` | `80` | `0xFF` | none | `SCK_DCAP` [7:0] | nothing |
+
+#### 6.6.12 Every writable bit against a running receiver and a transmitted tone (E268)
+
+Sections 6.6.4.8 and 6.6.5 had the synthesiser and blocks 0x6B and 0x67 against a transmitted tone. This section adds
+the receiver, and the other five blocks against the tone, so that each of the 807 writable bits has been inverted
+alone in both directions of the radio. The 30 bits published as a supply's code or switch and the 3 that end the
+connection were not written. Both tests run on top of the vendor's bring-up; what a register held is kept in the
+program's memory to put it back and is not recorded, so a result says "inverted" and no more. Raw output
+`docs/reference/e268-c6-rx.txt`, `e268-c6-tx.txt`, `e268-c6-tx-check.txt`; tool `tools/trace/e268_c6.py`. MEASURED.
+
+**The receiver.** This chip has no sample capture that is known. Its receiver was read through ESP-IDF's open-source
+IEEE 802.15.4 driver, which reports the energy on a channel in dBm (`fw/poke` command `h`, built with `sdkconfig.ed`).
+The channel was 2445 MHz, set once. An ESP32-S3 a hand's width away sent the vendor's test tone there (the reading is
+then -38 dBm; the levels below are from that run) or was silent (-104 dBm). Each bit was inverted, the energy read (the lowest of four readings), and the
+bit put back; a change of 4 dB or more was done twice more.
+
+**Table 6-53: Bits that change what the receiver reads, three times of three**
+
+| Bit inverted | With the tone | Silent |
+|---|---|---|
+| `0x62.0` [5] | 52 to 53 dB lower | no change |
+| `0x62.3` [6] | 71 to 72 dB lower: under the silent reading | no change |
+| `0x62.16` [0], [1], [3] | 66 to 68; 71 to 72; 57 dB lower | no change |
+| `0x63.1` [1], `0x63.2` [0] | 50 to 52 dB lower | no change |
+| `0x67.2` [5] | 90 to 91 dB lower: far under the silent reading | 23 to 24 dB lower |
+| `0x67.24` [5] | 10 to 22 dB lower | no change |
+| `0x67.25` [5] | 8 to 9 dB lower | no change |
+
+The other 797 bits moved the reading by less than 4 dB in both states; none stopped the firmware. Five bits left
+the reading changed after they were put back (`0x67.1` [7], `0x69.0` [7], `0x6B.5` [2], `0x6D.1` [4], [5]); an earlier
+run of the same sweep had eight such rows on other bits and none of these, so they are taken as other people's
+traffic and not counted.
+
+- The seven synthesiser bits are among those that take a transmitted carrier away (Table 6-39): the receiver uses the
+  same oscillator, and the enable of Section 6.6.4.2 is one of them.
+- `0x67.2` [5] takes away the signal and 23 dB of the receiver's own noise reading: with it inverted nothing reaches
+  the detector. On the ESP32-S3 the same bit stops a sent packet (Section 5.6.4.4). `0x67.24` and `0x67.25` are the only
+  entries of the table with an effect.
+- **The blind spot.** The frequency word (`0x63.4`, `0x63.5`) and the coarse code (`0x62.1`) show nothing here, though
+  each moves a carrier by its weight (Table 6-37). INFERRED: the driver or the PHY under it writes the synthesiser
+  again at the start of each reading, so a bit it rewrites cannot show. The command leaves the channel alone between
+  readings (`h 0`) and the result is the same. So "no change" in this test is weaker for any register the vendor's
+  code writes when a receive starts, and which registers those are on this chip is NOT MEASURED.
+- No bit of blocks 0x61, 0x66, 0x69, 0x6A, 0x6B and 0x6D changed the reading. For 0x6B that fits a transmit-only block.
+
+**The tone, remaining blocks.** As Section 6.6.4.8: this chip sends the vendor's test tone, the ESP32-S3 measures its
+offset, level and its own gain index. The 295 writable bits of blocks 0x61, 0x66, 0x69, 0x6A and 0x6D:
+
+**Table 6-54: Blocks 0x61, 0x66, 0x69, 0x6A, 0x6D against a transmitted tone**
+
+| Block | Bits | First pass: moved by 2 dB, 2 index steps or 1 kHz | Repeat in two more trials |
+|---|---|---|---|
+| 0x61 | 61 | 10 | 0 |
+| 0x66 | 72 | 5 | 0 |
+| 0x69 | 64 | 1 | 0 |
+| 0x6A | 28 | 0 | 0 |
+| 0x6D | 70 | 1 | 0 |
+
+The 17 rows of the first pass each read within 0.4 dB of the baseline in both later trials: they were other people's
+traffic moving the ESP32-S3's gain control during one measurement. No bit moved the frequency by 0.2 kHz. So none
+of these five blocks trims the transmitter or the synthesiser by a single bit, with the regulator codes not tried.
+
+**Table 6-55: Coverage** (807 writable bits)
+
+| Test | Bits tested | With an effect | Evidence |
+|---|---|---|---|
+| Receiver's energy reading | 807 | 10 | E268 |
+| Transmitted tone: frequency, level | 807 (512 in E247, 295 here) | 45: 38 of the synthesiser, 6 of 0x6B, 1 of 0x67, at 1 kHz or 2 dB | E247, E268 |
+| Either | 807 | 48 | |
+| Not written | 33 | | E245 |
+
+NOT MEASURED: received samples (noise spectrum, DC, I/Q balance), which is what the ESP32-S3's sweep had; anything
+through the vendor's rewrite at the start of a receive; two bits together; the regulator codes.
 
 ### 6.7 Open items
 
@@ -5352,7 +5485,7 @@ different answer, that is a finding: please open an issue with the chip revision
 
 ## 10. Sources and revision history
 
-The measurement log is `docs/measured-behaviour.md` in the esp-open-radio repository, entries E176, E178 to E212, E223 to E229, E231, E232 and E243 to E249, with raw
+The measurement log is `docs/measured-behaviour.md` in the esp-open-radio repository, entries E176, E178 to E212, E223 to E229, E231, E232, E243 to E249 and E268, with raw
 captures under `docs/reference/`. The C3's memory-mapped pages are listed word by word in
 `docs/reference/e180-host-sweeps.txt`.
 
@@ -5365,6 +5498,7 @@ Third-party source, used only for claims that were then tested on the chip: the 
 |---|---|
 | 2026-12-29 | Analog side of the ESP32-S3 (Section 5.6) and the ESP32-C6 (Section 6.6): every analog register, receive corrections, synthesiser frequency word, transmit level (E243 to E247) |
 | 2026-12-29 | ESP32-S3 from our own cold start with no vendor PHY call (Section 5.6.6.7, E248): baseband switch, gain index held, DC codes by our own search; no signal received yet |
+| 2026-12-29 | The analog side in plain words, one row per block with counts (Tables 5-8a and 6-9a); every writable analog bit of the ESP32-C6 against its receiver and its transmitted tone (Section 6.6.12, E268) |
 | 2026-12-29 | Towards a carrier from our own cold start (Section 5.6.6.8, E249): the cold synthesiser follows our frequency word; what the vendor's tone depends on; register contents alone do not make a tone; no carrier yet |
 | 2026-12-28 | v0.1.0. The ESP32-C5 Bluetooth reference, until now a separate document, is Section 7.6; contents grouped by radio |
 | 2026-12-01 | First issue: ESP32-C3, ESP32-S3, ESP32-C6, ESP32-C5, ESP32-S31 |

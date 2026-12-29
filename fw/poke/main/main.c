@@ -50,7 +50,7 @@
  *   h CHAN [N] [SYMBOLS]   ESP32-C6 (E249). Energy on an IEEE 802.15.4 channel (11..26: 2405 + 5 (CHAN - 11) MHz, about 2 MHz wide) by ESP-IDF's
  *                     open-source driver (esp_ieee802154_energy_detect; the vendor PHY is started by the driver). Build with
  *                     -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.ed": the driver in, the RF test calls (x) out: N readings (hex, default 8)
- *                     of SYMBOLS x 16 us each (hex, default 8), in dBm as the driver reports them -> "H chan p0 p1 ..."
+ *                     of SYMBOLS x 16 us each (hex, default 8), in dBm as the driver reports them -> "H chan p0 p1 ..."; CHAN 0 leaves the channel as it is
  * Built with -DPOKE_AUTO=2 (C5, C6) it runs the set-up of tools/trace/e220_conn.py and command c three times at boot.
  * Built with -DPOKE_AUTO=1 it runs m and k on the chip's Wi-Fi MAC block at boot, for a run with no console input (a simulator).
  * A read of a clock-gated block faults; the chip reboots and prints the banner "POKE ready <target>" again. */
@@ -491,7 +491,8 @@ static void run(char *line)
 #if CONFIG_IEEE802154_ENABLED
     case 'h': { static int on; uint32_t n = b ? b : 8, sym = strtoul(end, NULL, 16);
         if (!on) { nvs_flash_init(); esp_ieee802154_enable(); on = 1; }
-        esp_ieee802154_set_channel(a); printf("H %" PRIu32, a);
+        if (a) esp_ieee802154_set_channel(a);   /* h 0: the channel as it is, so that the driver does not set it again (E268) */
+        printf("H %" PRIu32, a);
         for (uint32_t i = 0; i < n; i++) { ed_power = 127; esp_ieee802154_energy_detect(sym ? sym : 8); for (int t = 0; t < 200 && ed_power == 127; t++) vTaskDelay(1); printf(" %d", ed_power); }
         printf("\n"); break; }
 #endif

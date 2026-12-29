@@ -10496,3 +10496,55 @@ central. This entry was written from the commit messages of the work; the raw ou
 - The CPU cycle counter loses time while the C6 idles, so `gen2.c` times events with `esp_timer`.
 
 E253 and E263 measure the gap word again, on air and against another board.
+
+### E268 -- C6: every writable analog bit against its receiver and its transmitted tone; counts per block for the S3 and the C6 (2026-12-29)
+
+`MEASURED`, the ESP32-C6 and ESP32-S3 of E247, a hand's width apart, `fw/poke` built with ESP-IDF v5.4.4. Tool
+`tools/trace/e268_c6.py`; raw output `docs/reference/e268-c6-*.txt`. Both parts run on top of the vendor's bring-up
+on the C6. A register's content is read into the program's memory to put it back and is not printed: every row says
+"inverted" and gives the change. The 807 holding bits are those of E245; its 30 regulator bits and the 3 bits that end
+the connection are not written.
+
+**Receiver** (`e268-c6-rx.txt`). The C6 has no known sample capture, so its receiver is read as the energy on an
+IEEE 802.15.4 channel (command `h` of E249; the channel 2445 MHz set once, then `h 0`, which leaves it alone). The S3
+sends the vendor's test tone on 2445 MHz by our frequency word (C6 reads -38 dBm) or is reset (-104 dBm). Each bit
+inverted, the lowest of four readings, the bit put back; 4 dB or more is done twice more.
+
+- With the tone, 10 of 807 bits, three times of three: `0x62.0` [5] -52 to -53 dB; `0x62.3` [6] -71 to -72;
+  `0x62.16` [0] -66 to -68, [1] -71 to -72, [3] -57; `0x63.1` [1] and `0x63.2` [0] -50 to -52; `0x67.2` [5] -90 to -91;
+  `0x67.24` [5] -10 to -22; `0x67.25` [5] -8 to -9.
+- Silent, 1 bit: `0x67.2` [5], -23 to -24 dB.
+- Per block with the tone: 0x61 0 of 61, 0x62 5 of 96, 0x63 2 of 56, 0x66 0 of 72, 0x67 3 of 256, 0x69 0 of 64,
+  0x6A 0 of 28, 0x6B 0 of 104, 0x6D 0 of 70. No bit stopped the firmware.
+- A first run that set the channel before every reading gave the same ten bits.
+- **Limit of the method.** The frequency word and the coarse code show nothing, though E247 measured each moving a
+  carrier. INFERRED: the synthesiser is written again when a reading starts, so a register the vendor's code rewrites
+  then cannot show an effect. Which registers those are is NOT MEASURED.
+- Five bits left the reading changed after the restore; the earlier run had eight such rows on other bits and none
+  of these five: not counted.
+
+**Transmitted tone, the blocks E247 left** (`e268-c6-tx.txt`, `e268-c6-tx-check.txt`). The C6 sends the vendor's
+tone on Wi-Fi channel 5, the S3 measures offset, level and its gain index as in E247 (median of 5 captures with the bit
+inverted). Blocks 0x61, 0x66, 0x69, 0x6A, 0x6D, 295 bits. First pass: 17 rows over 2 dB, 2 index steps or 1 kHz (10,
+5, 1, 0, 1 per block). Each row twice more: all 17 within 0.4 dB of the baseline both times, 0 repeat. The first-pass
+rows were the S3's gain control answering somebody's traffic. No bit moved the frequency by 0.2 kHz. So with E247
+all 807 bits have been against the tone: 45 with an effect at these thresholds (38 synthesiser, 6 of 0x6B, 1 of 0x67).
+
+**Counts per block** (`tools/trace/e268_tables.py`, from the raw files of E246, E247, E249 and this entry).
+
+| Chip | Writable analog bits | Effect in at least one on-air test | Tested, none seen | Not tested |
+|---|---|---|---|---|
+| ESP32-S3 | 1110 | 103 | 1007 | 0 |
+| ESP32-C6 | 807, and 33 not written | 48 | 759 | 33 |
+
+S3 per block (effect of holding bits): 0x61 5 of 56, 0x62 9 of 72, 0x63 27 of 48, 0x64 7 of 80, 0x65 7 of 24, 0x66 8
+of 72, 0x67 8 of 456, 0x69 0 of 72, 0x6A 14 of 50, 0x6B 18 of 88, 0x6D 0 of 92. C6: 0x61 0 of 61, 0x62 10 of 96,
+0x63 28 of 56, 0x66 0 of 72, 0x67 4 of 256, 0x69 0 of 64, 0x6A 0 of 28, 0x6B 6 of 104, 0x6D 0 of 70. The S3's tests:
+received samples (E246, all 1110), carrier (E247, blocks 0x62 and 0x63), packet level (E247, 0x6B and eight registers
+of 0x67), transmitted tone (E249, 1040: six registers with a stop bit left out). The reference has them as Tables 5-8a
+and 6-9a with what each block does in plain words.
+
+**Not measured:** received samples on the C6; two bits together; the regulator codes; a second board or temperature.
+**Firmware:** `h 0` reads without setting the channel; `sdkconfig.defaults` now keeps the 802.15.4 driver out of the
+default build, which did not link with it on the C6.
+
