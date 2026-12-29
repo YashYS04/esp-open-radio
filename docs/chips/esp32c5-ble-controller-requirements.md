@@ -178,13 +178,11 @@ simulator's error line, so the FAIL and not-reached counts above read `skip (mod
 
 No row is classified "not supported by stock": that needs the stock controller on air first.
 
-Static facts from the stock binary [stock, symbol table and disassembly only]:
+Static facts from the stock binary [stock, symbol table only]:
 
 - Controller: `libble_app.a` (v6.1.1 `components/bt/controller/lib_esp32c5`), NimBLE-LL-derived (`r_ble_ll_*`,
   `r_ble_lll_*`, task `ble_ll_task`). No BLE code in the C5 ROM (no `esp32c5.rom.ble*.ld`).
 - bleprph.elf binds 938 ROM symbols (cache, libc, flash, PHY, coexist, pm): the image cannot run without the C5 ROM.
-- MMIO touched by the controller library (`lui` targets): 0x600A1xxx/0x600A2xxx (257 sites, the BLE MAC window),
-  0x600A9xxx (modem syscon 0x600A9C00), 0x600AAxxx, 0x600ADxxx, 0x60010xxx (interrupt matrix).
 
 ## Not specified here
 
