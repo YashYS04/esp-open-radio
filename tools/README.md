@@ -55,7 +55,8 @@ This is an index only: the files sit in one flat folder because they import each
 | `conformance.py` | Blind BLE controller conformance. |
 | `conformance_c5.py` | ESP32-C5 conformance. |
 | `conformance_peer.py` | The air-side stimulus of tools/conformance.py. |
-| `conformance_wifi.py` | Blind Wi-Fi conformance. |
+| `conformance_wifi.py` | Blind Wi-Fi conformance: our station (`fw/openwifi`) and Espressif's driver against the same 802.11 requirements. |
+| `openwifi_images.sh` | Build our Wi-Fi station for tools/conformance_wifi.py. |
 | `mac_gatt_read.py` | Mac side of M6: scan for OPENBLE-NIMBLE, connect, discover, read the characteristic. |
 | `peers.py` | Poke a BLE controller ELF by hand with one of the link-layer test peers (table. |
 | `run_cycles.py` | usage: run_cycles.py PORT N LOG OUT -- serial log (bounded, timestamped) + N Mac cycles + adv check. |

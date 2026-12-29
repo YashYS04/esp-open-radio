@@ -22,9 +22,20 @@ when the standard or Espressif's datasheet gives the two chips different obligat
 
 | ID | 802.11-2020 | requirement | scenario |
 |---|---|---|---|
-| ACK-1 | 10.3.2.9, 10.3.7 | DUT sends Ack to each individually addressed frame, SIFS 10 us +/- 0.9 us after it | none yet: not on the medium pcap: no ACK/control frames are logged (sim gap W1) |
-| ACK-2 | 9.2.4.1.4, 10.3.4.4 | under 20% loss: a DUT retransmission repeats SN with Retry = 1; a new MSDU never has Retry = 1 | loss |
-| ACK-3 | 10.3.4.4, C.3 | no DUT MPDU is sent more than dot11ShortRetryLimit (7) times | loss |
+| ACK-1 | 10.3.2.9, 10.3.7 | DUT sends Ack to each individually addressed frame, SIFS 10 us +/- 0.9 us after it | ping |
+| ACK-2 | 9.2.4.1.4, 10.3.4.4 | a DUT retransmission repeats SN with Retry = 1; a new MSDU never has Retry = 1 | none yet: the capture leaves out frames the medium lost |
+| ACK-3 | 10.3.4.4, C.3 | no DUT MPDU is sent more than dot11ShortRetryLimit (7) times | none yet: as ACK-2 |
+| ACK-4 | 10.3.4.4 | under 30% loss: a DUT frame that gets no Ack is sent again with Retry = 1, so no sequence number goes missing | loss |
+| ACK-5 | 10.3.2.9 | a frame addressed to another station gets no Ack and no answer from the DUT | ping |
+
+## R2b receiving
+
+| ID | 802.11-2020 | requirement | scenario |
+|---|---|---|---|
+| RX-2 | 5.2.3, RFC 792 | received Data reaches the host: every ICMP echo request is answered with the same data | ping |
+| RX-3 | 10.3.2.14.3 | a repeated frame (same SN, Retry 1) is acknowledged but delivered once: one echo reply | ping |
+| RX-4 | 9.2.4.7.1, RFC 894 | a full-size packet: a 1500-byte ICMP echo request is answered with 1500 bytes | big |
+| RX-5 | 9.2, 9.4.2.1 | malformed and reserved frames do not stop the DUT: it stays associated and answers the next echo request | malformed |
 
 ## R3 beacon RX, passive and active scan
 
@@ -32,7 +43,7 @@ when the standard or Espressif's datasheet gives the two chips different obligat
 |---|---|---|---|
 | SCAN-1 | 9.3.3.10, 11.1.4.3.2 | Probe Request: DA = BSSID field = broadcast (or the target BSSID), SSID element first, Supported Rates present | scan |
 | SCAN-2 | 11.1.4.3.2 | scan app sends at least one wildcard-SSID (length 0) Probe Request | scan |
-| SCAN-3 | 11.1.4.2 | passive scan: DUT learns the BSS from Beacons alone, no Probe Request | none yet: the scripted AP always answers probe requests; no knob to stay silent (sim gap W3) |
+| SCAN-3 | 11.1.4.2 | AP that never answers a Probe Request: the DUT learns the BSS from its Beacons and associates | silent |
 | SCAN-4 | 11.1.4.3.2, 9.3.3.10 | station sends its directed Probe Request with SSID element = the configured SSID | open |
 
 ## R4 Open System authentication and association to an open AP
@@ -61,6 +72,7 @@ when the standard or Espressif's datasheet gives the two chips different obligat
 | HS-2 | 12.7.1.3, 12.7.2, J.4 | message 2 MIC = HMAC-SHA1-128 under KCK from PSK(passphrase, SSID) and the nonces | wpa2 |
 | HS-3 | 12.7.6.5 | message 4 after message 3: MIC 1, Secure 1, replay counter = msg 3, MIC valid | wpa2 |
 | HS-4 | 12.7.6.3, 12.7.6.4 | wrong passphrase: no message 4 and no protected Data from the DUT | wrongpw |
+| SEC-1 | 12.6.3 | a station set up for WPA2 does not authenticate or associate to an open AP of the same name | downgrade |
 | CCMP-1 | 12.5.3.2 | after message 4 every DUT Data frame with a body is Protected, CCMP header ExtIV 1, KeyID 0, reserved 0 | wpa2 |
 | CCMP-2 | 12.5.3.4.4, 12.5.3.3.3 | DUT unicast CCMP PN strictly increases | wpa2 |
 
@@ -71,8 +83,8 @@ when the standard or Espressif's datasheet gives the two chips different obligat
 | AP-1 | 11.1.3.1, 9.4.1.3 | softAP Beacons every Beacon Interval: each gap BI x 1024 us +/- 2 ms (none missed) | softap |
 | AP-2 | 9.3.3.2, 9.4.1.4, 9.4.2.2-4, 9.4.2.24 | softAP Beacon: SSID, Supported Rates, DS Parameter channel 1, ESS 1, IBSS 0, Privacy 1, RSNE pairwise CCMP, AKM PSK (2) or SAE (8) | softap |
 | AP-6 | 9.4.1.10, 11.1.3.1, 11.1.3.10 | softAP Beacon Timestamp is its TSF: strictly increasing and advancing with air time within 100 ppm + 32 us | softap |
-| AP-3 | 11.1.4.3.4, 9.3.3.11 | softAP answers a Probe Request with a Probe Response | none yet: no Python station peer exists (sim gap W2) |
-| AP-4 | 11.3.5.3, 9.3.3.7 | softAP accepts a station: Authentication seq 2 status 0, Association Response status 0, AID 1..2007 | none yet: no Python station peer exists (sim gap W2) |
-| AP-5 | 12.7.6.2, 12.7.6.4 | softAP authenticator sends 4-way messages 1 and 3 with valid MIC | none yet: no Python station peer exists (sim gap W2) |
+| AP-3 | 11.1.4.3.4, 9.3.3.11 | softAP answers a Probe Request with a Probe Response | none yet: no scenario plays a station |
+| AP-4 | 11.3.5.3, 9.3.3.7 | softAP accepts a station: Authentication seq 2 status 0, Association Response status 0, AID 1..2007 | none yet: no scenario plays a station |
+| AP-5 | 12.7.6.2, 12.7.6.4 | softAP authenticator sends 4-way messages 1 and 3 with valid MIC | none yet: no scenario plays a station |
 
-Total: 30 requirement IDs.
+Total: 37 requirement IDs.

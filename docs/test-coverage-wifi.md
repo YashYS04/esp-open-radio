@@ -1,5 +1,24 @@
 # Wi-Fi spec test coverage: stock control results
 
+## 2026-12-29, simulator 0.12.1: seven more rows, and our own station
+
+37 rows. The control is Espressif's driver (ESP-IDF v5.4.4) on each chip; "ours" is `fw/openwifi` on the C6. One run each. Model run, not silicon evidence.
+
+| | control C3 | control S3 | control C6 | ours, C6 |
+|---|---|---|---|---|
+| pass | 31 | 31 | 30 | 23 |
+| fails | `ACK-5` | `ACK-5` | `ACK-5`, `AP-6` | `RX-3`, `RX-4`, `ACK-4`, `ACK-5` |
+| not reached | 5 | 5 | 5 | 10 |
+
+- `ACK-5` fails on every control: the simulator delivers a scripted frame that is addressed to another station. It judges nothing.
+- `AP-6` on the C6 control: 3 of 31 beacon timestamps are off by up to 100 us; the row allows about 32 us. CI does not run this control.
+- Do the rows catch a broken station? Four builds of ours, each broken on purpose: wrong direction bits (`DATA-1` and 6 more fail), a packet number that stands still (`CCMP-2`), an open network accepted in place of WPA2 (`SEC-1`), a deauthentication ignored (`ASSOC-3`). Nothing else changed in the last three.
+- Can the open rows be reached? A trial build with a sequence number per traffic class and larger buffers passes `RX-3` and `RX-4`; nothing else changed.
+- Left out: joining on another channel. Our image is fixed to channel 1 and still "joined" an access point on channel 11, so the simulator does not separate channels for it.
+- Of the gaps below, W1, W3 and W5 are closed, and W2 is closed in the simulator but has no rows yet. W4: loss works with the simulator's own access point, not with a scripted one.
+
+## 2026-12-02, simulator 0.11.0
+
 `tools/conformance_wifi.py --chip <chip> <images>` run on the stock ESP-IDF v5.4.4 examples (getting_started/station,
 station with an empty passphrase, getting_started/softAP, scan; built by `tools/wifi_reference_images.sh`), the `sim` simulator
 0.11.0 (build 2a91e8b2), 2026-12-02. Verdicts come from the Wi-Fi medium's pcap only. A row the stock control fails is
