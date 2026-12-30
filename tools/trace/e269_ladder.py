@@ -5,7 +5,12 @@
 (docs/open-phy-register-map.md, Section 5.6.6.9). A single bit against one fixed state cannot find a bring-up: a bit
 can act only after the stages before it are in place. So each bit that matters is knocked out of a working state with every
 stage read, not only the last, and the sweeps from our own cold start are run again in each state reached.
-usage: e269_ladder.py S3PORT C6PORT PART [ARG...]
+usage: e269_ladder.py S3PORT C6PORT [s3|c6] PART [ARG...]
+  s3 (default) or c6 names the chip under test; the other board is the instrument. The parts below are described for the S3.
+  On the C6 (E271, Section 6.6.13): knocktx is the C6 sending the vendor's tone with the S3's capture measuring it, knockrx the C6's
+  own energy reading on 2445 MHz with the S3 sending the tone (C6 built with sdkconfig.ed); with no FILE both take every holding
+  bit of E245. coldsynth is the search of Section 6.6.6.4 from the cold start of 6.6.6.3. pairs takes either knock file.
+  ladder takes RXFILE TXFILE [TXCHECK]: rows of a check pass replace the same bits' rows. The other parts are S3 only.
   knocktx FILE...            vendor test tone on 2445 MHz; each bit named in the raw files inverted and put back. Read: the
                              synthesiser's own registers, the tone's level, the other fifteen channels, and whether it returns.
                              The C6 is the energy meter (fw/poke built with sdkconfig.ed).
@@ -32,7 +37,10 @@ register held while vendor code ran is kept in memory to put it back and to comp
 import sys, os, re, time, statistics, itertools, collections
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 import e247_freq as e7, e248_cold as e8
-from e249_tx import ed, rdw, wrw, nm, ZB, zmhz, steps, s3_cold
+from e249_tx import ed, rdw, wrw, nm, ZB, zmhz, steps, s3_cold, c6_cold
+from e245_survey import HOLDS
+
+CHIP = "s3"
 
 CH = 19   # 2445 MHz: where our frequency word 8000 puts the vendor's tone
 NAME = re.compile(r"(?:^|\s)(?:(fe|rf) \+0x([0-9a-f]{3})|([0-9a-f]{8})|([0-9a-f]{2}\.\d+))\[(\d+)\]")
@@ -41,6 +49,7 @@ SYN = [(0x62, r) for r in range(13)] + [(0x63, r) for r in range(6)]
 def bits(files):
     """The bits the raw files name, in order, once each."""
     keep = re.compile(os.environ.get("E269_KEEP", "")); out = []
+    if CHIP == "c6" and not files: return [((b, r), k) for b in sorted(HOLDS) for r, m in sorted(HOLDS[b].items()) for k in range(8) if m >> k & 1 and keep.search(f"{b:02x}.{r}[{k}]")]
     for f in files:
         for l in open(f):
             m = NAME.search(l)
@@ -49,8 +58,15 @@ def bits(files):
             if (w, int(m[5])) not in out: out.append((w, int(m[5])))
     return out
 
+def bits_of(line):
+    """The bit one row names, as bits() gives it."""
+    m = NAME.search(line); return [((int(m[4].split(".")[0], 16), int(m[4].split(".")[1])), int(m[5]))]
+
 def synth(s, skip):
     """Blocks 0x62 and 0x63 as the chip reports them, the written register left out; the code in use read six times. In memory only."""
+    if CHIP == "c6":   # one firmware command reads every block
+        j = dict(t.split(":") for t in s.cmd("j", 10).split()[1:])
+        return tuple(None if w == skip else int(j[f"{w[0]:02x}"][2 * w[1]:2 * w[1] + 2], 16) for w in SYN) + (frozenset(e8.ana(s, 0x62, 5) for _ in range(6)),)
     return tuple(None if w == skip else e8.ana(s, *w) for w in SYN) + (frozenset(e8.ana(s, 0x62, 5) for _ in range(6)),)
 
 def same(a, b, steady): return all(x == y for x, y, ok in zip(a, b, steady) if ok)
@@ -81,21 +97,137 @@ def part_knocktx(s3p, c6p, a):
         except e8.ERR as e: print(f"  {nm(w)}[{k}]: the S3 stops answering ({type(e).__name__}); tone started from reset", flush=True); s = up()
     e7.fw(s3p, "esp32s3")
 
-def part_knockrx(s3p, c6p, a):
-    rig = e7.Rig(s3p, c6p, "s3"); base = e7.med(rig.s, 9); todo = bits(a)
-    print(f"## S3: vendor receive test on Wi-Fi channel {e7.CH}; C6 test tone on channel {e7.TCH}; baseline {e7.fmt(base)}; {len(todo)} bits", flush=True)
+def part_knockrx(s3p, c6p, a, dut="s3"):
+    """The S3's capture measures the C6's tone; dut is the board whose bits are written (c6: this is the C6's knocktx)."""
+    rig = e7.Rig(s3p, c6p, dut); base = e7.med(rig.s, 9); todo = bits(a)
+    print((f"## S3: vendor receive test on Wi-Fi channel {e7.CH}; C6 test tone on channel {e7.TCH}" if dut == "s3" else f"## C6: vendor test tone on Wi-Fi channel {e7.TCH}, backoff {e7.BACKOFF}; S3 receive test on channel {e7.CH} measures it")
+          + f"; baseline {e7.fmt(base)}; {len(todo)} bits", flush=True)
     for w, k in todo:
         try:
             b0 = e7.med(rig.s, 3)
             if e7.lost(b0, base): rig.up(); b0 = e7.med(rig.s, 3)
-            s = rig.s; s0 = synth(s, w); s0b = synth(s, w); steady = [x == y for x, y in zip(s0, s0b)]; was = rdw(s, w)
-            wrw(s, w, was ^ 1 << k); time.sleep(0.02); m = e7.med(s, 3); s1 = synth(s, w); wrw(s, w, was); time.sleep(0.05); back = e7.med(s, 3); s2 = synth(s, w)
+            s = rig.d; s0 = synth(s, w); s0b = synth(s, w); steady = [x == y for x, y in zip(s0, s0b)]; was = rdw(s, w)
+            wrw(s, w, was ^ 1 << k); held = rdw(s, w) == was ^ 1 << k; time.sleep(0.02); m = e7.med(rig.s, 3); s1 = synth(s, w); wrw(s, w, was); time.sleep(0.05); back = e7.med(rig.s, 3); s2 = synth(s, w)
             seen = "tone LOST" if e7.lost(m, b0) else f"tone moves {abs(m['f'] - b0['f']) / 1e3:.1f} kHz, level {m['tone'] - b0['tone']:+.1f} dB, gain index {m['gain'] - b0['gain']:+.1f}"
-            print(f"  {nm(w)}[{k}]: {seen}; synthesiser status {'same' if same(s0, s1, steady) else 'CHANGES'}; put back: tone "
+            if dut == "c6" and w[0] not in (0x62, 0x63) and not e7.lost(back, b0) and (e7.lost(m, b0) or abs(m["f"] - b0["f"]) < 1e3 and (abs(m["tone"] - b0["tone"]) >= 2 or abs(m["gain"] - b0["gain"]) >= 2)):
+                # outside the synthesiser a row is done twice more: somebody's traffic moves the S3's gain control for one measurement (E268)
+                tr = [None if e7.lost(m, b0) else (m["tone"] - b0["tone"], m["gain"] - b0["gain"])]
+                for _ in range(2):
+                    b1 = e7.med(rig.s, 3); wrw(s, w, was ^ 1 << k); time.sleep(0.02); m1 = e7.med(rig.s, 3); wrw(s, w, was); time.sleep(0.05); tr.append(None if e7.lost(m1, b1) else (m1["tone"] - b1["tone"], m1["gain"] - b1["gain"]))
+                each = "; ".join("lost" if x is None else f"level {x[0]:+.1f} dB, gain index {x[1]:+.1f}" for x in tr)
+                if all(x is None for x in tr): seen = "tone LOST (three times)"
+                elif None not in tr and any(all(x[i] >= 2 for x in tr) or all(x[i] <= -2 for x in tr) for i in (0, 1)): seen += f" (three times: {each})"
+                else: seen = f"tone moves {abs(m['f'] - b0['f']) / 1e3:.1f} kHz, level +0.0 dB, gain index +0.0 (does not repeat: {each})"
+            print(f"  {nm(w)}[{k}]{'' if held else ' (does not read back)'}: {seen}; synthesiser status {'same' if same(s0, s1, steady) else 'CHANGES'}; put back: tone "
                   + ("does not return" if e7.lost(back, b0) or abs(back['f'] - b0['f']) > 3e3 else "returns") + f", status {'as before' if same(s0, s2, steady) else 'NOT as before'}", flush=True)
             if e7.lost(back, b0): rig.up()
-        except e8.ERR as e: print(f"  {nm(w)}[{k}]: the S3 stops answering ({type(e).__name__}); boards restarted", flush=True); rig.up()
+        except e8.ERR as e: print(f"  {nm(w)}[{k}]: the {dut.upper()} stops answering ({type(e).__name__}); boards restarted", flush=True); rig.up()
     e7.fw(c6p, "esp32c6"); e7.fw(s3p, "esp32s3")
+
+def c6_knocktx(s3p, c6p, a): part_knockrx(s3p, c6p, a, "c6")
+
+def c6_meter(c6p):
+    """The C6's own receiver as the reading: the channel set once (2445 MHz), then left alone (h 0), as E268."""
+    c = e7.fw(c6p, "esp32c6"); ed(c, CH, 4); time.sleep(0.2); return c
+
+def c6_knockrx(s3p, c6p, a):
+    """A change of 4 dB or more is done twice more and counts when all three agree; otherwise it is printed as +0 with the one reading."""
+    steps(s3p, ["tone"]); c = c6_meter(c6p); todo = bits(a); base = statistics.median(ed(c, 0, 4) for _ in range(9))
+    print(f"## C6: its energy reading on 2445 MHz (802.15.4 driver on the vendor PHY); S3 sends the vendor's test tone there: {base:.0f} dBm; {len(todo)} bits", flush=True)
+    for w, k in todo:
+        try:
+            b0 = ed(c, 0, 4)
+            if abs(b0 - base) > 4: c = c6_meter(c6p); b0 = ed(c, 0, 4)
+            s0 = synth(c, w); s0b = synth(c, w); steady = [x == y for x, y in zip(s0, s0b)]; was = rdw(c, w)
+            wrw(c, w, was ^ 1 << k); held = rdw(c, w) == was ^ 1 << k; time.sleep(0.02); d = [ed(c, 0, 4) - b0]; s1 = synth(c, w); wrw(c, w, was); time.sleep(0.02); t2 = ed(c, 0, 8); s2 = synth(c, w)
+            back = abs(t2 - b0) <= 4 or abs(ed(c, 0, 8) - b0) <= 4
+            while back and abs(d[-1]) >= 4 and len(d) < 3:
+                b1 = ed(c, 0, 4); wrw(c, w, was ^ 1 << k); time.sleep(0.02); d.append(ed(c, 0, 4) - b1); wrw(c, w, was); time.sleep(0.02)
+            real = not back or len(d) == 3 and (all(x >= 4 for x in d) or all(x <= -4 for x in d))
+            print(f"  {nm(w)}[{k}]{'' if held else ' (does not read back)'}: tone {d[0] if real else 0:+.0f} dB" + ("" if real or abs(d[0]) < 4 else f" (once {d[0]:+.0f}, does not repeat)") + f"; synthesiser status {'same' if same(s0, s1, steady) else 'CHANGES'}"
+                  + f"; put back: tone {'returns' if back else 'does not return; C6 started again'}, status {'as before' if same(s0, s2, steady) else 'NOT as before'}", flush=True)
+            if not back: c = c6_meter(c6p)
+        except e8.ERR as e: print(f"  {nm(w)}[{k}]: the C6 stops answering ({type(e).__name__}); started again", flush=True); c = c6_meter(c6p)
+    e7.fw(s3p, "esp32s3")
+
+def c6_rig(s3p, c6p, cap):
+    """The C6 under the vendor's bring-up, by either reading. cap: it sends the tone and the S3's capture measures it; otherwise its own
+    energy reading with the S3's tone. Returns: the board to write, a new start, whether the signal is there, the reading as text."""
+    if cap:
+        rig = e7.Rig(s3p, c6p, "c6"); base = e7.med(rig.s, 9)
+        def show(): m = e7.med(rig.s, 3); return "tone lost" if e7.lost(m, base) else f"level {m['tone'] - base['tone']:+.1f} dB, gain index {m['gain'] - base['gain']:+.1f}"
+        def ok(): m = e7.med(rig.s, 3); return not e7.lost(m, base) and abs(m["gain"] - base["gain"]) < 3   # there, and at the level it had
+        return (lambda: rig.d), rig.up, ok, show
+    steps(s3p, ["tone"]); st = [c6_meter(c6p)]; base = statistics.median(ed(st[0], 0, 4) for _ in range(9))
+    return (lambda: st[0]), (lambda: st.__setitem__(0, c6_meter(c6p))), (lambda: abs(ed(st[0], 0, 4) - base) <= 4 or abs(ed(st[0], 0, 8) - base) <= 4), (lambda: f"{ed(st[0], 0, 4) - base:+.0f} dB")
+
+def c6_restart(s3p, c6p, a):
+    """restart FILE: the bits of a knock file after which the signal did not return. Each three times from a new start: the reading with
+    the bit inverted, put back (at once, 0.5 s and 2 s later), inverted again, put back again. If the signal is gone, or off its level by 3 steps of the S3's gain index, all three times,
+    the pulse test: from that state every other holding bit inverted and put back; a bit after which the signal is back at its level is printed
+    and the state made again."""
+    rows = [l for l in open(a[0]) if NAME.search(l)]; cap = any("LOST" in l or "level" in l for l in rows)
+    todo = [b for b, l in zip(bits(a), rows) if "does not return" in l]; d, up, ok, show = c6_rig(s3p, c6p, cap)
+    print(f"## C6, {'its tone in the S3 capture' if cap else 'its energy reading with the S3 tone'}: {len(todo)} bits after which the signal did not return", flush=True)
+    for w, k in todo:
+        def kill():
+            up(); c = d(); was = rdw(c, w); wrw(c, w, was ^ 1 << k); time.sleep(0.05); r = [show()]; wrw(c, w, was)
+            for t in (0.05, 0.45, 1.5): time.sleep(t); r.append(show())
+            return c, was, r
+        gone = 0
+        for rep in range(3):
+            c, was, r = kill(); wrw(c, w, was ^ 1 << k); time.sleep(0.05); r.append(show()); wrw(c, w, was); time.sleep(0.05); r.append(show()); gone += not ok()
+            print(f"  {nm(w)}[{k}], run {rep + 1}: inverted: {r[0]}; put back: {r[1]}; 0.5 s: {r[2]}; 2 s: {r[3]}; inverted again: {r[4]}; put back again: {r[5]}", flush=True)
+        if gone < 3: print(f"  {nm(w)}[{k}]: the signal is gone or changed after {gone} of 3 runs; no pulse test", flush=True); continue
+        c, was, _ = kill(); n = hits = 0
+        for x, j in bits([]):
+            if x == w or x == (0x62, 0) and j == 5: continue
+            try:
+                v = rdw(c, x); wrw(c, x, v ^ 1 << j); held = rdw(c, x) == v ^ 1 << j; wrw(c, x, v); n += held
+                if held and ok() and ok():   # the S3's gain control also moves by itself: the state is made again and the bit pulsed a second time
+                    first = show(); c, was, _ = kill(); wrw(c, x, v ^ 1 << j); wrw(c, x, v); twice = ok() and ok(); hits += twice
+                    print(f"  {nm(w)}[{k}] gone, then {nm(x)}[{j}] inverted and put back: the signal is back ({first}); from a new start: {show()}{'  <-- twice' if twice else ''}", flush=True); c, was, _ = kill()
+            except e8.ERR as e: print(f"  {nm(x)}[{j}]: the C6 stops answering ({type(e).__name__})", flush=True); c, was, _ = kill()
+        print(f"## {nm(w)}[{k}]: {n} holding bits pulsed from the state without the signal, {hits} bring it back twice of twice", flush=True)
+    e7.fw(c6p, "esp32c6"); e7.fw(s3p, "esp32s3")
+
+def c6_pairs(s3p, c6p, a):
+    """From a knock file of either kind: the bits that take the signal away (20 dB of the energy reading, or the tone lost in the capture) and
+    give it back. Each pair inverted, then put back in both orders: is the signal back?"""
+    rows = [l for l in open(a[0]) if NAME.search(l)]; cap = any("LOST" in l or "level" in l for l in rows)
+    kill = [b for b, l in zip(bits(a), rows) if "tone returns" in l and ("LOST" in l if cap else int(re.search(r"tone ([+-]\d+) dB", l)[1]) <= -20)]
+    d, up, ok, show = c6_rig(s3p, c6p, cap)
+    n = bad = 0; print(f"## C6, {'its tone in the S3 capture' if cap else 'its energy reading with the S3 tone'}: {len(kill)} bits that take the signal away and give it back ({', '.join(f'{nm(w)}[{k}]' for w, k in kill)}); every pair, put back in both orders", flush=True)
+    for A, B in itertools.combinations(kill, 2):
+        for first, second in ((A, B), (B, A)):
+            try:
+                c = d(); cur = {x: rdw(c, x) for x in {A[0], B[0]}}
+                def flip(b): cur[b[0]] ^= 1 << b[1]; wrw(c, b[0], cur[b[0]])
+                flip(A); flip(B); time.sleep(0.01); flip(first); flip(second); time.sleep(0.05); n += 1
+                if not ok(): bad += 1; print(f"  {nm(A[0])}[{A[1]}] and {nm(B[0])}[{B[1]}] inverted in that order, {nm(first[0])}[{first[1]}] put back first: the signal does not return", flush=True); up()
+            except e8.ERR as e: print(f"  {nm(A[0])}[{A[1]}], {nm(B[0])}[{B[1]}]: the C6 stops answering ({type(e).__name__})", flush=True); up()
+    print(f"## {n} ordered pairs, {bad} where the signal does not return"); e7.fw(c6p, "esp32c6"); e7.fw(s3p, "esp32s3")
+
+def c6_coldsynth(s3p, c6p, a):
+    """The cold start of Section 6.6.6.3 and the search of 6.6.6.4 (0x62.0 = 10, then e0). Each holding bit inverted alone on the reset
+    values, one search, the bit put back. A bit counts when the code is outside what sixteen searches with nothing inverted gave, twice
+    of twice. Every value is ours: the registers start from what the power bits leave. Also printed: the status 0x62.12 after the
+    search, and whether blocks 0x63 and 0x6A still answer (a block that does not reads ff in every register)."""
+    def search(c): e8.ana(c, 0x62, 0, 0x10); e8.ana(c, 0x62, 0, 0xe0); time.sleep(0.02); return e8.ana(c, 0x62, 5), e8.ana(c, 0x62, 12)
+    alive = lambda c: "".join("" if any(e8.ana(c, b, r) != 0xff for r in (0, 1, 3)) else f"; block {b:02x} does not answer" for b in (0x63, 0x6a))
+    c = c6_cold(c6p); base = [search(c) for _ in range(16)]; ok = {x[0] for x in base}; n = hits = 0
+    print(f"## C6: cold start; sixteen searches give the codes {' '.join(f'{x:02x}' for x in sorted(ok))}, status 0x62.12 {' '.join(f'{x:02x}' for x in sorted({x[1] for x in base}))}", flush=True)
+    for w, k in bits(a):
+        if w == (0x62, 0): continue
+        try:
+            was = rdw(c, w); wrw(c, w, was ^ 1 << k); got = search(c); dead = alive(c); wrw(c, w, was); n += 1
+            if got[0] in ok and not dead: continue
+            wrw(c, w, was ^ 1 << k); again = search(c); wrw(c, w, was); after = search(c)
+            if again[0] not in ok or dead:
+                hits += 1; print(f"  {nm(w)}[{k}] {'cleared' if was >> k & 1 else 'set'}: code {got[0]:02x}, again {again[0]:02x}, status 0x62.12 {again[1]:02x}{dead}; put back: {after[0]:02x}" + ("" if after[0] in ok else "  DOES NOT RETURN; cold start again"), flush=True)
+            if after[0] not in ok: c = c6_cold(c6p)
+        except e8.ERR as e: print(f"  {nm(w)}[{k}]: the C6 stops answering ({type(e).__name__}); cold start again", flush=True); c = c6_cold(c6p)
+    print(f"## {n} holding bits tested, {hits} move the code or stop a block, twice of twice"); e7.fw(c6p, "esp32c6")
 
 def part_pairs(s3p, c6p, a):
     """A pair fails when the tone is not back within 4 dB after both bits are put back, in the order named."""
@@ -174,12 +306,16 @@ def part_ladder(s3p, c6p, a):
     """Stage 2: the synthesiser's status changes, or the bit is in blocks 0x62 or 0x63 and acts. Stage 3 (what both paths share after the
     synthesiser): the tone is lost in both tests with the status the same. Stage 4: only the receive test. Stage 5: only the tone."""
     tx, rx = ({(w, k): l for (w, k), l in zip(bits([f]), [l for l in open(f) if NAME.search(l)])} for f in a[:2]); out = {}
+    for f in a[2:]: rx.update({bits_of(l)[0]: l for l in open(f) if NAME.search(l)})   # a later file's rows replace the second file's: a check pass; its last row of a bit counts
     for b in list(tx) + [x for x in rx if x not in tx]:
         t, r = tx.get(b, ""), rx.get(b, ""); dt = int(m[1]) if (m := re.search(r"tone ([+-]\d+) dB", t)) else 0; mv = float(m[1]) if (m := re.search(r"moves ([\d.]+) kHz", r)) else 0.0
         lv = float(m[1]) if (m := re.search(r"level ([+-][\d.]+) dB", r)) else 0.0; gi = float(m[1]) if (m := re.search(r"gain index ([+-][\d.]+)", r)) else 0.0
         txhit, rxhit = abs(dt) >= 6 or "does not return" in t, "LOST" in r or abs(lv) >= 3 or abs(gi) >= 2 or "does not return" in r
-        syn = isinstance(b[0], tuple) and b[0][0] in (0x62, 0x63); far = "elsewhere: 2" in t or mv >= 20   # under 20 kHz the estimate of a clipped tone moves by itself
-        st = ("2" if "CHANGES" in t or "CHANGES" in r or syn and (far or txhit or rxhit) else "2 (frequency moves, status same: digital side)" if far else "3" if txhit and rxhit else "4" if rxhit else "5" if txhit else "")
+        syn = isinstance(b[0], tuple) and b[0][0] in (0x62, 0x63); far = "elsewhere: 2" in t or mv >= (1 if CHIP == "c6" else 20)   # S3: under 20 kHz the estimate of a clipped tone moves by itself; the C6's tone repeats within 0.1 kHz
+        four, five = ("5", "4") if CHIP == "c6" else ("4", "5")   # C6: the capture file is its tone, the energy file its receiver
+        st = ("2" if "CHANGES" in t or "CHANGES" in r or syn and (far or txhit or rxhit) else "2 (frequency moves, status same: digital side)" if far else "3" if txhit and rxhit else four if rxhit else five if txhit else "")
+        if CHIP == "c6" and "stops answering" in t + r: st = "1 (the chip stops answering)"
+        if CHIP == "c6" and st.startswith("2 ("): st = "2 (frequency moves, the synthesiser's registers read the same)"
         out.setdefault(st, []).append((b, ("step" if "does not return" in t + r else "level")))
     for st in sorted(out):
         print(f"stage {st or 'none (no effect in either test this time)'}: {len(out[st])} bits: " + ", ".join(f"{nm(w)}[{k}]" + ("*" if kind == "step" else "") for (w, k), kind in out[st]))
@@ -339,4 +475,6 @@ def part_course(s3p, c6p, a):
 
 if __name__ == "__main__":
     if len(sys.argv) < 4: sys.exit(__doc__)
-    globals()["part_" + sys.argv[3]](sys.argv[1], sys.argv[2], sys.argv[4:])
+    if sys.argv[3] in ("s3", "c6"): CHIP = sys.argv.pop(3)
+    if CHIP == "c6": SYN[:] = [(0x62, r) for r in range(19)] + [(0x63, r) for r in range(7)]
+    globals()[("c6_" if CHIP == "c6" and "c6_" + sys.argv[3] in globals() else "part_") + sys.argv[3]](sys.argv[1], sys.argv[2], sys.argv[4:])

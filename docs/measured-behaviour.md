@@ -10548,6 +10548,10 @@ and 6-9a with what each block does in plain words.
 **Firmware:** `h 0` reads without setting the channel; `sdkconfig.defaults` now keeps the 802.15.4 driver out of the
 default build, which did not link with it on the C6.
 
+**Correction (E271):** under the vendor's bring-up the firmware's writes to blocks `0x61`, `0x66`, `0x69`, `0x6A` and
+`0x6D` did not land, so this entry's "no effect" for those five blocks, against the receiver and against the tone,
+was not a test. E271 repeats both with writes that read back and finds 12 bits with an effect in three of them.
+
 ### E269 -- S3: the analog bring-up as a ladder of stages; steps against levels; bits that act only in one state (2026-12-29)
 
 **Why:** a single bit inverted against one fixed state cannot find a bring-up: a bit can act only once the stages
@@ -10607,3 +10611,44 @@ has a second pass. `knocktx` and `knockrx` do not check that a bit holds a write
 the tone (16 of 43) and the line is at the end of `e270-s3-knock-tx.txt`. The time of a write within a row of
 `course` is the host's clock, good to tens of milliseconds. The count of 103 comes from a comparison made in memory
 and has no raw file, on purpose.
+
+### E271 -- C6: the analog bring-up as a ladder of stages; five blocks that were never written under the bring-up (2026-12-29)
+
+**Why:** the ladder of E269 and E270 existed for the ESP32-S3 only; the C6 had one-bit sweeps against one state (E268).
+**Method:** reference Section 6.6.13. Tool `tools/trace/e269_ladder.py` with the chip argument `c6` (parts
+`knockrx`, `knocktx`, `coldsynth`, `pairs`, `restart`, `ladder`; the S3 parts are unchanged and `ladder` gives the
+same output on E269's and E270's files). Raw output `docs/reference/e271-c6-*.txt`. The ESP32-S3 sends the vendor's
+test tone or measures the C6's with its capture. `fw/poke` on the C6: default build for the tone, `sdkconfig.ed` for
+the energy reading. MEASURED unless marked.
+
+- **The bus under the bring-up** (`e271-c6-readback.txt`): with the vendor's bring-up running, none of the 295
+  holding bits of blocks `0x61`, `0x66`, `0x69`, `0x6A`, `0x6D` read back after a write by `fw/poke`, which used the
+  second bus master for every block. `fw/poke` now reads the block's master-select bit of `I2C_ANA_MST_ANA_CONF2`, as
+  ESP-IDF's published `esp_rom_hp_regi2c_esp32c6.c` does; then 0 of 807 fail in every state. **E268's results for
+  those five blocks (receiver and tone) were not tests.**
+- **Knock-out** (`knock-rx`, `knock-tx`, `knock-tx-check`, `ladder`): receive, all 807 bits, three times of three;
+  tone, 351 bits (the five blocks and the 56 bits with an effect anywhere before), rows outside the synthesiser
+  three times. 71 bits placed: 9 on stage 1, 47 on stage 2, 1 on stage 3, 9 on stage 4, 5 on stage 5. New against
+  E268: eight receive bits (`0x66.4` [0], [5], `0x66.10` [2], `0x6A.0` [1] to [3], `0x6A.1` [7], `0x61.8` [5]);
+  `0x61.8` [5] and `0x6A.2` [3] lose the tone; `0x61.7` [0] to [2] move the carrier by 0.6, 1.4, 3.5 kHz with the
+  synthesiser's registers unchanged; `0x61.0` [0], `0x6A.2` [3], [4] stop the chip.
+- **Cold start** (`cold-synth`): 799 holding bits against one search each: 17 move the code or end the search, 2
+  stop the chip. The frequency word and the coarse code do nothing to the search and move the carrier under the
+  bring-up; `0x62.11` [6], `0x62.15` [5], `0x62.3` [1] do the reverse (reference Table 6-57).
+- **Order** (`pairs-tx`, `pairs-rx`): 600 ordered pairs of the 25 bits that lose the tone and 210 of the 15 that
+  cost the receiver 20 dB: the signal returned every time.
+- **Events** (`pulse-tx`): `0x67.2` [5] put back leaves the second board's gain index 4 to 20 steps lower, nine runs
+  of nine. 797 bits pulsed from that state: 44 followed by the old level once, 0 of those twice. `0x61.5` [6] and
+  `0x61.6` [7]: 71 kHz and 12 steps in the pass through block `0x61` in order, not from a new start.
+
+**Result:** the C6's own cold start reaches stage 2 by the search's code only, and that code does not follow the
+frequency word. Stages 3 to 5 have no reading of our own on this chip: the receive side is read through the vendor
+PHY. **Not measured:** the tone test with stage readings on 456 bits of `0x62`, `0x63`, `0x67`, `0x6B`; fields and
+pairs from the cold start; a carrier outside 2401 to 2423 MHz; pages outside the analog bus.
+**Limits:** the first tone pass listed 16 level rows in blocks `0x66` and `0x69` and two lost tones (`0x66.5` [6],
+`0x66.6` [1]) that did not come again in the check pass: other people's traffic moving the S3's gain control, as in
+E268. The tool now does a row outside the synthesiser three times. The first pulse run had no second trial; the 44
+bits were run again with one. A first tone pass and a first pulse run were also made with writes that did not land
+and are not kept. The cold sweep was run before the firmware change; from the cold start the old routine's writes
+read back (0 of 293 fail). Rerunning block `0x6A` on the S3 as a check gave the cold code `6B` and listed
+`0x6A.0` [1], [2], [7] at four codes, which E269's run, whose rolling reference stood at `6F` there, did not.

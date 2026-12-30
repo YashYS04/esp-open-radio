@@ -339,18 +339,22 @@ static uint32_t ana(uint32_t block, uint32_t reg, int data)
 }
 #elif CONFIG_IDF_TARGET_ESP32C6
 /* E247: the analog bus as E243 and E245 measured it from the host. The three clock bits of MODEM_LPCON, ANA_CONF1 written whole with the
- * block's select bit clear, the command on the second master (I2C1_CTRL), wait for busy (bit 25) to clear; every word put back. */
+ * block's select bit clear, the command on the second master (I2C1_CTRL) or the one ANA_CONF2 names, wait for busy (bit 25) to clear; every word put back. */
 #define ANA_NREG 32u
 static const uint8_t ana_blk[] = { 0x61, 0x62, 0x63, 0x66, 0x67, 0x69, 0x6a, 0x6b, 0x6d }, ana_sel[] = { 8, 5, 4, 7, 2, 9, 6, 3, 10 };
 static uint32_t ana(uint32_t block, uint32_t reg, int data)
 {
-    uint32_t sel = 8, v = 0, conf, c0, c1, c2;
+    /* E271: the five published blocks are on the first master when their bit of ANA_CONF2 [12:8] is set, as ESP-IDF's
+     * esp_rom_hp_regi2c_esp32c6.c reads it; after the vendor's bring-up a command on the second master does not reach them. */
+    static const uint8_t pub[] = { 0x6a, 0x66, 0x61, 0x69, 0x6d };
+    uint32_t sel = 8, v = 0, conf, c0, c1, c2, cmd = 0x600af804;
     for (unsigned k = 0; k < sizeof ana_blk; k++) if (ana_blk[k] == block) sel = ana_sel[k];
+    for (unsigned k = 0; k < sizeof pub; k++) if (pub[k] == block && (RD(0x600af820) & 1u << (8 + k))) cmd = 0x600af800;
     portDISABLE_INTERRUPTS();
     c0 = RD(0x600af018); c1 = RD(0x600af01c); c2 = RD(0x600af010); RD(0x600af018) = c0 | 4; RD(0x600af01c) = c1 | 4; RD(0x600af010) = c2 | 1;
     conf = RD(0x600af81c); RD(0x600af81c) = 0x00ffffffu & ~(1u << sel);
-    RD(0x600af804) = block | reg << 8 | (data < 0 ? 0 : (uint32_t)data << 16 | 0x01000000u);
-    for (int i = 0; i < 100000 && ((v = RD(0x600af804)) & 1u << 25); i++) { }
+    RD(cmd) = block | reg << 8 | (data < 0 ? 0 : (uint32_t)data << 16 | 0x01000000u);
+    for (int i = 0; i < 100000 && ((v = RD(cmd)) & 1u << 25); i++) { }
     RD(0x600af81c) = conf; RD(0x600af010) = c2; RD(0x600af01c) = c1; RD(0x600af018) = c0; portENABLE_INTERRUPTS();
     return v >> 16 & 0xff;
 }

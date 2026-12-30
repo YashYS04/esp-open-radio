@@ -52,6 +52,13 @@ if __name__ == "__main__":
     hc = {b: sum(bin(m).count("1") for m in HOLDS[b].values()) for b in HOLDS}; c6 = sorted(hc)
     rxc = rows("e268-c6-rx.txt", lambda l: "inverted" in l and "dB" in l); a = rows("e247-c6-bits.txt", mark); t = rows("e247-c6-tx.txt", mark); u = rows("e268-c6-tx-check.txt", lambda l: "3 of 3" in l)   # the first pass's rows count only when they repeat
     txc = (a[0] | t[0] | u[0], a[1] | t[1] | u[1])
-    print("ESP32-C6: block | holding bits | receiver (E268) | transmitted tone: frequency and level (E247, E268) | effect in any | tested, none | not tested")
+    # E271: under the vendor's bring-up fw/poke's writes to blocks 0x61, 0x66, 0x69, 0x6A and 0x6D did not land before its bus fix, so
+    # for those five blocks only E271's rows count (Section 6.6.13): the receiver three times of three, the tone lost or moved three times.
+    any_row = lambda l: l.startswith("  ")
+    rx1 = rows("e271-c6-knock-rx.txt", lambda l: re.search(r": tone [+-][1-9]\d* dB", l), any_row)
+    tx1 = rows("e271-c6-knock-tx-check.txt", lambda l: "three times" in l or (m := re.search(r"moves ([\d.]+) kHz", l)) and float(m[1]) >= 1, any_row)
+    five = (0x61, 0x66, 0x69, 0x6a, 0x6d); old = lambda e: {x for x in e if x[0] not in five}
+    rxc = (rxc[0], old(rxc[1]) | rx1[1]); txc = (txc[0], old(txc[1]) | {x for x in tx1[1] if x[0] in five})
+    print("ESP32-C6: block | holding bits | receiver (E268, E271) | transmitted tone: frequency and level (E247, E268, E271) | effect in any | tested, none | not tested")
     print("\n".join(table(c6, hc, [(dict(hc), rxc[1]), (dict(hc), txc[1])])))
     print(f"not written on the C6: {sum(bin(m).count('1') for m in SKIP.values())} regulator bits, {sum(bin(m).count('1') for m in LOST.values())} that end the connection")
