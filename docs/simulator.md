@@ -20,7 +20,7 @@ Counts from simulator 0.11.11. The current ones are in the summary of each CI ru
 | fault cases (`tools/sim_faults.py`) | our peripheral against a stock central with loss, corruption, clock drift, a silent peer; ESP32-C3 and S3 | 10 cases, 3 seeds each, per chip |
 | phone sheet (`tools/phone/run.sh host`) | the phone test sheet from a host script; ESP32-C3 and S3 | 7 steps per chip |
 | `conformance`, `conformance-s3`, `conformance-trouble` | Bluetooth Core requirements, one row each: C3, S3, and the C3 under the TrouBLE host | 26, 27, 21 |
-| `conformance-esp32c6`, `conformance-esp32c5` | the same requirements plus the C5 and C6 rows, on our second-generation controller (`gen2.c`) | 38 on the C6 |
+| `conformance-esp32c6`, `conformance-esp32c5` | the same requirements plus the C5 and C6 rows, on our second-generation controller (`gen2.c`) | 38, 38 |
 | `faults-esp32c6`, `faults-esp32c5` | the fault cases above with the C6 or C5 as the peripheral | 8 of 10 cases, 3 seeds each, per chip |
 | `fault-matrix` | every link-layer procedure with a fault at each step (quick subset) | 110 of 334 |
 | `ll-brute` | link-layer PDUs enumerated from the specification (quick tier) | 280 of 444 |
@@ -63,6 +63,7 @@ The fault cases match failures by symptom, not by row, so their open bugs are in
 | conformance-esp32c6, conformance-esp32c5 | `ADV-6`, `C5-EXT-*`, `C5-PER-1` | controller | Extended and periodic advertising are not implemented (#131) |
 | conformance-esp32c6, conformance-esp32c5 | `C5-ID-1` | test | The row asks for the version Espressif's controller is qualified to. Ours reports 5.0 |
 | faults-esp32c6, faults-esp32c5 | `ppm-*/ran` | simulator | The simulator models a clock error only on the C3 and S3 radio, so these cases do not start |
+| faults-esp32c6, faults-esp32c5 | `loss-30.*/connects` | simulator | Now and then the stock central does not answer our advertising after a disconnect (#268). Keep this line when a run passes |
 | fault-matrix | `skip (peer: pdu-relative)`, `skip (peer: peer-terminate-retx)`, `skip (peer: event-counter)` | simulator | The scripted central cannot fault the PDU after a matched one, resend LL_TERMINATE_IND, or read its event counter |
 | fault-matrix, ll-brute | `skip (peer: scan-req)` | simulator | No scripted active scanner (simulator issue 5428) |
 | fault-matrix | `skip (model)`, `skip (peer: peer-host)` | simulator | No power off or on during a run (simulator issue 5416) |
