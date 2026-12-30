@@ -1,5 +1,11 @@
 # Wi-Fi spec test coverage: stock control results
 
+## 2026-12-29, simulator 0.12.1: 1500-byte packets and scanning
+
+`fw/openwifi` on the C6 now passes 26 of 37 rows, up from 23: `RX-4`, `SCAN-1` and `SCAN-2` are new, and nothing that passed before fails. One run. Model run, not silicon evidence.
+
+`ACK-4` (send again what was not acknowledged) stays open. With 30 % loss, the simulated C6 showed no difference between a lost and a delivered frame of ours: 6 lost and 9 delivered frames, the words `+0x000` to `+0x3ffc` of the Wi-Fi block read 400 us after each send, and the transmit descriptor. Espressif's driver does send again there, so the chip model reports it in some way that our send does not switch on. The way to it is #151, on a board.
+
 ## 2026-12-29, simulator 0.12.1: seven more rows, and our own station
 
 37 rows. The control is Espressif's driver (ESP-IDF v5.4.4) on each chip; "ours" is `fw/openwifi` on the C6. One run each. Model run, not silicon evidence.

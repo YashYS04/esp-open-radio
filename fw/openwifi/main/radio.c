@@ -12,6 +12,7 @@
 #include "esp_phy_cert_test.h"
 #include "esp_rom_sys.h"
 #include "radio.h"
+#include "wpa.h"
 
 #define MAC(o) (*(volatile uint32_t *)(0x600a4000u + (o)))
 #define RX_BASE 0x084
@@ -22,20 +23,22 @@
 #define INT_CLEAR 0xc4c
 #define TX_DONE (1u << 7)
 
-#define RX_EMPTY 0x80000400u     /* shortcut: 1024-byte buffers, the only size tried; a longer frame is dropped */
 #ifdef OPENWIFI_SIM              /* sim 0.11.11 differs from the board in two places; the board is right, and the default */
 #define RX_HEAD 92
+#define RX_BUF 1664              /* holds a 1500-byte packet */
 #define SENT() (!(MAC(TX_LIST) & 1u << 30))
 #else
+#define RX_BUF 1024              /* shortcut: the only size tried on a board; a longer frame is dropped (#159) */
 #define RX_HEAD 104              /* bytes the MAC stores before the frame */
 #define SENT() (MAC(INT_RAW) & TX_DONE)
 #endif
 #define RX_LEN (RX_HEAD - 8)     /* 12 bits: the frame's length with FCS */
 #define RX_N 16
+#define RX_EMPTY (0x80000000u | RX_BUF)
 
 struct desc { volatile uint32_t word0; const void *buf; struct desc *next; };
 static struct desc rxd[RX_N], txd;
-static uint32_t rxb[RX_N][256], txb[2 + 256];
+static uint32_t rxb[RX_N][RX_BUF / 4], txb[2 + (STA_FRAME_MAX + 3) / 4];
 static int rx_at;
 uint32_t radio_rx_count, radio_rx_dropped, radio_tx_count, radio_tx_failed;
 

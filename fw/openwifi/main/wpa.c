@@ -101,19 +101,24 @@ size_t wpa_eapol(struct wpa *w, const uint8_t aa[6], const uint8_t spa[6], const
         if (!(info & INSTALL) || memcmp(w->anonce, e + NONCE, 32) || !key_data(w, plain, dlen - 8, true)) return 0;
         memcpy(w->replay, e + REPLAY, 8);
         size_t n = answer(ptk, e, VER | PAIRWISE | HAS_MIC | SECURE, NULL, NULL, 0, out);
-        if (!w->up || memcmp(w->ptk, ptk, 48)) {                              /* never install the same key twice: counters stay */
-            memcpy(w->ptk, w->next_ptk, 48); memset(w->tx_pn, 0, 6); memset(w->rx_pn, 0, 16 * 6);
-        }
-        w->up = true; return n;
+        w->install = !w->up || memcmp(w->ptk, ptk, 48);                       /* never the same key twice: counters stay */
+        return n;
     }
     if (!w->up || !key_data(w, plain, dlen - 8, false)) return 0;             /* group message 1 */
     memcpy(w->replay, e + REPLAY, 8);
     return answer(w->ptk, e, VER | HAS_MIC | SECURE, NULL, NULL, 0, out);
 }
 
+/* shortcut: the old key is gone after this, so a lost message 4 of a key change ends the link; keep both keys if boards show it */
+void wpa_install(struct wpa *w)
+{
+    memcpy(w->ptk, w->next_ptk, 48); memset(w->tx_pn, 0, 6); memset(w->rx_pn, 0, 16 * 6);
+    w->up = true; w->install = false;
+}
+
 size_t wpa_encrypt(struct wpa *w, const uint8_t *f, size_t len, size_t hdr, uint8_t *out)
 {
-    static uint8_t gap[1024];                    /* ESP-IDF's ccmp_encrypt reads the body 8 bytes after the header; len leaves those out */
+    static uint8_t gap[STA_FRAME_MAX];                    /* ESP-IDF's ccmp_encrypt reads the body 8 bytes after the header; len leaves those out */
     size_t n = 0;
     if (len < hdr || len + 8 > sizeof gap) return 0;
     memcpy(gap, f, hdr); memcpy(gap + hdr + 8, f + hdr, len - hdr);
