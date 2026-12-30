@@ -407,8 +407,8 @@ jobs:
         chip: [esp32c6, esp32c5]
         key: [conformance, faults]
         include:
-          - {chip: esp32c6, mcu: ESP32-C6}
-          - {chip: esp32c5, mcu: ESP32-C5}
+          - {chip: esp32c6, mcu: ESP32-C6, ext: bin}
+          - {chip: esp32c5, mcu: ESP32-C5, ext: elf}
     steps:
       - uses: actions/checkout@v4
 
@@ -433,18 +433,26 @@ jobs:
           printf 'EMAIL=%s\nAPI_KEY=%s\n' "$SIM_EMAIL" "$SIM_API_KEY" > "$HOME/.sim_id"
           "$HOME/.local/bin/sim" user > /dev/null || { echo "simulator login failed: check the SIM_EMAIL and SIM_API_KEY secrets"; exit 1; }
 
+      - name: Join the boot ROM to the C5 images  # Espressif's file: fetched here, never uploaded
+        if: matrix.chip == 'esp32c5'
+        run: |
+          curl -fsSL -o rom.tgz https://github.com/espressif/esp-rom-elfs/releases/download/20260528/esp-rom-elfs-20260528.tar.gz
+          echo "caa463d3cbef2430a5a35847c1d9f2f152403b17a802050927ff60c8da54fe46  rom.tgz" | sha256sum -c
+          mkdir -p rom && tar -C rom -xzf rom.tgz
+          for i in open ctl; do tools/c5_sim_image.py "$(find rom -name esp32c5_rev100_rom.elf)" gen2/$i.bin gen2/$i.elf; done
+
       - name: Bluetooth Core requirements
         if: matrix.key == 'conformance'
         run: |
           set -o pipefail
-          tools/conformance_c5.py --chip ${{ matrix.chip }} --out report --control gen2/ctl.bin gen2/open.bin | tee rows.txt
+          tools/conformance_c5.py --chip ${{ matrix.chip }} --out report --control gen2/ctl.${{ matrix.ext }} gen2/open.${{ matrix.ext }} | tee rows.txt
 
       - name: Fault cases
         if: matrix.key == 'faults'
         env: {SEEDS: "3", OUT: report, PERIPH_MCU: "${{ matrix.mcu }}"}
         run: |
           mkdir -p build && tar -C build -xzf sim-images.tgz
-          tools/sim_faults.py gen2/open.bin build/sim/cent/sim_central_exerciser.elf | tee rows.txt || true   # judged below
+          tools/sim_faults.py gen2/open.${{ matrix.ext }} build/sim/cent/sim_central_exerciser.elf | tee rows.txt || true   # judged below
 
       - name: Every row passes or is listed in docs/simulator.md
         run: tools/sim_split.py ${{ matrix.key }}-${{ matrix.chip }} rows.txt

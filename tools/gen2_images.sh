@@ -6,6 +6,7 @@
 # usage: gen2_images.sh OUTDIR esp32c5|esp32c6  ->  OUTDIR/<chip>/open.bin  examples/nimble-peripheral on our controller
 #                                                   OUTDIR/<chip>/ctl.bin   ESP-IDF's bleprph on Espressif's: the control
 # Each is a merged flash image: the simulator boots these chips from flash, not from an ELF.
+# For the C5 it also needs the boot ROM: tools/c5_sim_image.py.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ $# = 2 ] || { echo "usage: gen2_images.sh OUTDIR esp32c5|esp32c6"; exit 2; }
