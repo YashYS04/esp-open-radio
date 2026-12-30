@@ -17,6 +17,7 @@ void wpa_random(uint8_t *p, size_t n) { memset(p, 0x3c, n); }
 int pbkdf2_sha1(const char *p, const uint8_t *s, size_t n, int it, uint8_t *o, size_t on) { (void)it; mix((const uint8_t *)p, strlen(p), s, n, o, on); return 0; }
 int sha1_prf(const uint8_t *k, size_t kn, const char *l, const uint8_t *d, size_t n, uint8_t *o, size_t on) { (void)l; mix(k, kn, d, n, o, on); return 0; }
 int hmac_sha1(const uint8_t *k, size_t kn, const uint8_t *d, size_t n, uint8_t *o) { mix(k, kn, d, n, o, 20); return 0; }
+int aes_wrap(const uint8_t *k, size_t kn, int n, const uint8_t *p, uint8_t *c) { (void)k; (void)kn; memset(c, 0, 8); memcpy(c + 8, p, 8 * n); return 0; }
 int aes_unwrap(const uint8_t *k, size_t kn, int n, const uint8_t *c, uint8_t *p) { (void)k; (void)kn; memcpy(p, c + 8, 8 * n); return 0; }
 /* like ESP-IDF's: the body is read 8 bytes after the header, and len does not count those 8 */
 uint8_t *ccmp_encrypt(const uint8_t *tk, uint8_t *f, size_t len, size_t h, uint8_t *pn, int id, size_t *out)

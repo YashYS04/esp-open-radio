@@ -384,7 +384,7 @@ jobs:
           docker run --rm -e IDF_CCACHE_ENABLE=1 -e CCACHE_DIR=/project/.ccache -e CCACHE_MAXSIZE=200M \
             -v "$PWD:/project" -w /project espressif/idf:v5.4.4 tools/openwifi_images.sh build/openwifi esp32c6
           mkdir pack && cp docs/simulator.md pack/   # the table this change is judged by
-          for i in station station_open scan; do cp build/openwifi/esp32c6/$i/openwifi.bin pack/$i.bin; done
+          for i in station station_open scan softap; do cp build/openwifi/esp32c6/$i/openwifi.bin pack/$i.bin; done
 
       - uses: actions/upload-artifact@v4
         with:
@@ -421,7 +421,7 @@ jobs:
       - name: Wi-Fi conformance of our station
         run: |
           set -o pipefail
-          for i in station station_open scan; do install -D pack/$i.bin images/$i/openwifi.bin; done
+          for i in station station_open scan softap; do install -D pack/$i.bin images/$i/openwifi.bin; done
           tools/conformance_wifi.py --chip esp32c6 --out openwifi-esp32c6 images | tee rows.txt
           tools/sim_split.py openwifi-esp32c6 rows.txt
 

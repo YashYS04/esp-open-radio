@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Copyright 2026 The esp-open-radio contributors
-# Build our own Wi-Fi station (fw/openwifi) for tools/conformance_wifi.py: station_open/, station/ (WPA2) and scan/ (only
-# lists the networks), each a merged flash image. Needs ESP-IDF v5.4.4 activated; no simulator. The network names match conformance_wifi.py.
+# Build our own Wi-Fi station (fw/openwifi) for tools/conformance_wifi.py: station_open/, station/ (WPA2), scan/ (only
+# lists the networks) and softap/ (a WPA2 access point), each a merged flash image. Needs ESP-IDF v5.4.4 activated; no simulator. The network names match conformance_wifi.py.
 # usage: openwifi_images.sh OUTDIR esp32c6  ->  OUTDIR/<target>/<name>/openwifi.bin
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: openwifi_images.sh OUTDIR esp32c6"; exit 2; }
@@ -19,4 +19,5 @@ build() {  # name [extra -D...]
 }
 build station_open
 build scan '-DOPENWIFI_SSID=""'
+build softap -DOPENWIFI_AP=1 '-DOPENWIFI_SSID="openradio-ap"' '-DOPENWIFI_PASSWORD="openradio-pass"'
 build station '-DOPENWIFI_PASSWORD="openradio-pass"'

@@ -83,8 +83,8 @@ when the standard or Espressif's datasheet gives the two chips different obligat
 | AP-1 | 11.1.3.1, 9.4.1.3 | softAP Beacons every Beacon Interval: each gap BI x 1024 us +/- 2 ms (none missed) | softap |
 | AP-2 | 9.3.3.2, 9.4.1.4, 9.4.2.2-4, 9.4.2.24 | softAP Beacon: SSID, Supported Rates, DS Parameter channel 1, ESS 1, IBSS 0, Privacy 1, RSNE pairwise CCMP, AKM PSK (2) or SAE (8) | softap |
 | AP-6 | 9.4.1.10, 11.1.3.1, 11.1.3.10 | softAP Beacon Timestamp is its TSF: strictly increasing and advancing with air time within 100 ppm + 32 us | softap |
-| AP-3 | 11.1.4.3.4, 9.3.3.11 | softAP answers a Probe Request with a Probe Response | none yet: no scenario plays a station |
-| AP-4 | 11.3.5.3, 9.3.3.7 | softAP accepts a station: Authentication seq 2 status 0, Association Response status 0, AID 1..2007 | none yet: no scenario plays a station |
-| AP-5 | 12.7.6.2, 12.7.6.4 | softAP authenticator sends 4-way messages 1 and 3 with valid MIC | none yet: no scenario plays a station |
+| AP-3 | 11.1.4.3.4, 9.3.3.11 | softAP answers a Probe Request with a Probe Response within 100 ms | scripted station (`join`) |
+| AP-4 | 11.3.5.3, 9.3.3.7 | softAP accepts a station: Authentication seq 2 status 0, Association Response status 0, AID 1..2007; and it goes on sending Beacons, with no restart, for 2 s | scripted station (`join`) |
+| AP-5 | 12.7.6.2, 12.7.6.4 | softAP authenticator: message 1 with a nonzero nonce and no MIC, message 3 with the same nonce and a valid MIC | scripted station (`join`) |
 
 Total: 37 requirement IDs.
