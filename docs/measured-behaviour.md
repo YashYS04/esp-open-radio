@@ -10575,3 +10575,35 @@ the cold start. **Not measured:** the oscillator's real frequency from the cold 
 reference marked every later bit; the tool now compares with the last search that had nothing inverted. The time
 course of `+0x104` [0] and `0x67.2` [5] was read by hand, twice each, and has no raw file.
 
+### E270 -- S3: from stage 2 towards stage 3: fields, the pages around the tone call, pairs from the cold start (2026-12-29)
+
+**Why:** E269 left three things open: no single bit moves the cold oscillator's range to the bring-up's; the tone
+call arms something that is not a holding bit of the four swept areas; pairs from the cold start were not tried.
+**Method:** reference Section 5.6.6.10. Tools `tools/trace/e270_fields.py` (new: every value of a register against
+the held code) and `tools/trace/e269_ladder.py` parts `snap`, `coldpairs`, `course` (added, so that one ladder tool
+serves the other chips later). Raw output `docs/reference/e270-*.txt`. The ESP32-C6 is the energy meter (`fw/poke`
+with `sdkconfig.ed`) or the tone source (default build). MEASURED unless marked.
+
+- **Fields** (`e270_fields.py`): 2874 register values over twelve registers, then 70 and 100 joint combinations.
+  Lowest code that follows the target: `57`, 20 under the cold `6B` (`0x62.8` [3:0] = `F`); the three lowering
+  registers do not add. `0x62.2` [3:0] acts only with [7] set, `0x62.8` [3:0] only at two values: both "none seen"
+  bit by bit. `0x63.3` [2] gives `09`, INFERRED part of the divider's number. 103 bits of blocks `0x61`, `0x62`,
+  `0x63`, `0x6A` read differently after the cold start and after the bring-up; positions not recorded.
+- **Pages** (`snap`, `snap idle`): 6906 words per state on eighteen pages. Running against stopped: only read-only
+  front-end words `+0x114` to `+0x120` and Wi-Fi MAC bits differ; the six that hold a write do not bring the tone
+  back, alone, left inverted or together. Running against the bring-up alone: 43 bits outside the swept areas, 16
+  hold a write, none changes the tone or the receive test (`knocktx`, `knockrx`, `ladder`: all "none").
+- **Pairs** (`coldpairs`): 351 pairs of 27 bits, 162 checked a second time: no carrier (one energy reading three
+  times of three did not repeat in ten rounds); no pair moves the code beyond the target's own arithmetic.
+- **Time course** (`course`): `+0x104` [0]: 18 dB up, gone within about 10 to 80 ms of the next row of readings,
+  before the bit is put back. `0x67.2` [5]: 12 dB up at once, 17 to 19 dB up one second after it is put back.
+
+**Result:** stage 3 not reached. Ruled out: one field, one pair, a holding bit on the pages read. **Not measured:**
+groups of three or more from the cold start; the pages left out (UARTs, flash controllers, eFuse, interrupt and
+access-control pages); what the front-end readings report; the C6.
+**Limits:** the first `coldpairs` run was thrown away: with two readings a channel, 26 pairs showed energy that
+was other people's Wi-Fi, and the single-bit shifts were taken against a reference that had drifted; the part now
+has a second pass. `knocktx` and `knockrx` do not check that a bit holds a write; that was checked by hand under
+the tone (16 of 43) and the line is at the end of `e270-s3-knock-tx.txt`. The time of a write within a row of
+`course` is the host's clock, good to tens of milliseconds. The count of 103 comes from a comparison made in memory
+and has no raw file, on purpose.

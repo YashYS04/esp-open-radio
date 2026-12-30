@@ -17,10 +17,19 @@ usage: e269_ladder.py S3PORT C6PORT PART [ARG...]
                              put back: does one of them start it again?
   coldsynth TARGET... [-- WRITE...]   our cold start, the synthesiser set for 2475 MHz. Each holding bit inverted alone, the
                              search let go and held again: the bits that move the code the search settles on.
+  snap [idle]                E270: which bits differ between the vendor's tone running and stopped by front end +0x104 [0] (idle:
+                             and the bring-up alone, before the tone call; then no pulse test). Pages read:
+                             PAGES and the four swept areas. Two cycles, each state read twice; a bit is listed when it differs the
+                             same way in both cycles and is steady within each state. Only address and bit position are printed.
+                             Then, stopped: each listed bit that holds a write inverted and put back, then left inverted, then all
+                             together: does the tone come back?
+  coldpairs                  E270: our cold start, target 2475 MHz: the 22 synthesiser bits that move the held code and the five
+                             stage-3 bits, alone and two at a time: held code, and energy on the C6's sixteen 802.15.4 channels.
+  course                     E270: the two events (+0x104 [0], 0x67.2 [5]) as timed series of the C6's energy readings on 2445 MHz.
   ladder TXFILE RXFILE       no hardware: each bit put on the earliest stage it breaks.
 FILE is a raw file of an earlier sweep; E269_KEEP (a regular expression) picks its lines. Every value written is ours. What a
 register held while vendor code ran is kept in memory to put it back and to compare, and is never printed or stored."""
-import sys, os, re, time, statistics, itertools
+import sys, os, re, time, statistics, itertools, collections
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 import e247_freq as e7, e248_cold as e8
 from e249_tx import ed, rdw, wrw, nm, ZB, zmhz, steps, s3_cold
@@ -175,6 +184,158 @@ def part_ladder(s3p, c6p, a):
     for st in sorted(out):
         print(f"stage {st or 'none (no effect in either test this time)'}: {len(out[st])} bits: " + ", ".join(f"{nm(w)}[{k}]" + ("*" if kind == "step" else "") for (w, k), kind in out[st]))
     print("* the signal does not return when the bit is put back")
+
+RAIL = (0x00, 0x7f)   # the held code at either end of its range
+def cold_up(s3p):
+    s = s3_cold(s3p); e8.ana(s, 0x63, 3, 0x28 | 2); e8.ana(s, 0x63, 4, 0x80); e8.ana(s, 0x63, 5, 0); return s, e8.ana(s, 0x62, 0)
+
+
+# Pages outside the four swept areas (words). Published ESP-IDF bases; the UARTs, the flash controllers and the eFuse page are left out.
+PAGES = [("SYSTEM: clock gates and resets", 0x600c0000, 0x30), ("SYSCON", 0x60026000, 0x40), ("RTC_CNTL", 0x60008000, 0x60),
+         ("RTC_IO", 0x60008400, 0x40), ("SENS: the low-power converter", 0x60008800, 0x50), ("APB_SARADC", 0x60040000, 0x20),
+         ("analog bus master", 0x6000e000, 0x40), ("GPIO", 0x60004000, 0x60), ("IO_MUX", 0x60009000, 0x40),
+         ("second front-end page", 0x60005000, 0x400), ("front-end page from +0x200", 0x60006200, 0x380),
+         ("RF page from +0x400", 0x6001c400, 0x300), ("page 0x6001D000 from +0x100", 0x6001d100, 0x3c0),
+         ("Bluetooth page", 0x60011000, 0x400), ("Wi-Fi MAC page", 0x60033000, 0x400),
+         ("front-end page (swept)", e8.FE, 0x80), ("RF page (swept)", e8.RF, 0x100), ("page 0x6001D000 (swept)", e8.BB, 0x40)]
+
+def snapshot(s, skip):
+    """{word: value}, in memory only. A page that stops the chip is put in skip and raises."""
+    out = {}
+    for name, base, n in PAGES:
+        if base in skip: continue
+        try:
+            for o in range(0, n, 16):
+                for i, v in enumerate(s.r(base + 4 * o, min(16, n - o))): out[base + 4 * (o + i)] = v
+        except e8.ERR: skip.add(base); raise
+    for b, n in e8.BLOCKS.items():
+        for r in range(n): out[(b, r)] = e8.ana(s, b, r)
+    return out
+
+def part_snap(s3p, c6p, a):
+    c = e7.fw(c6p, "esp32c6"); P = e8.FE + 0x104; skip = set(); cyc = []; idle = a[:1] == ["idle"]
+    while len(cyc) < 2:
+        try:
+            s = steps(s3p, ["tone"]); on = ed(c, CH, 4); A = [snapshot(s, skip) for _ in range(2)]
+            if idle: s = steps(s3p, ["idle"]); e8.ana(s, 0x63, 4, 0x80); e8.ana(s, 0x63, 5, 0)
+            else: p = s.r(P)[0]; s.w(P, p ^ 1); time.sleep(0.3); s.w(P, p); time.sleep(0.05)
+            off = ed(c, CH, 8); D = [snapshot(s, skip) for _ in range(2)]
+            cyc.append((A, D)); print(f"## cycle {len(cyc)}: tone running {on} dBm on 2445 MHz; {'the bring-up alone, before the tone call' if idle else 'stopped by +0x104 [0] inverted and put back'}: {off} dBm", flush=True)
+        except e8.ERR as e: print(f"## a page stops the chip ({type(e).__name__}); left out: {', '.join(f'{b:08x}' for b in sorted(skip))}", flush=True)
+    diff = []
+    for w in cyc[0][0][0]:
+        if not all(A[0].get(w) == A[1].get(w) and D[0].get(w) == D[1].get(w) and w in A[0] and w in D[0] for A, D in cyc): continue
+        x0, x1 = (A[0][w] ^ D[0][w] for A, D in cyc)
+        diff += [(w, k) for k in range(8 if isinstance(w, tuple) else 32) if x0 >> k & 1 and x1 >> k & 1 and (cyc[0][0][0][w] ^ cyc[1][0][0][w]) >> k & 1 == 0]
+    unsteady = sum(1 for w in cyc[0][0][0] if not all(A[0].get(w) == A[1].get(w) and D[0].get(w) == D[1].get(w) for A, D in cyc))
+    print(f"## {len(cyc[0][0][0])} words read per state ({len(skip)} pages left out); {unsteady} words not steady within a state; {len(diff)} bits differ between the two states, both cycles")
+    page = lambda w: "analog block" if isinstance(w, tuple) else next(n for n, b, k in PAGES if b <= w < b + 4 * k)
+    for w, k in diff: print(f"  {nm(w)}[{k}]: differs between the tone running and {'the bring-up alone' if idle else 'stopped'} ({page(w)})")
+    per = collections.Counter(page(w) for w, _ in diff); print("## per page: " + "; ".join(f"{n}: {k}" for n, k in per.items()))
+    # the same bits from our own cold start: as in which of the two states? Compared in memory; only the counts are printed.
+    s = s3_cold(s3p); C = snapshot(s, skip); A, D = cyc[0][0][0], cyc[0][1][0]
+    asA = sum(1 for w, k in diff if (C[w] ^ A[w]) >> k & 1 == 0)
+    print(f"## our cold start: of the {len(diff)} bits, {asA} read as with the tone running, {len(diff) - asA} as in the other state", flush=True)
+    for name, base, n in PAGES:
+        q = [(w, k) for w, k in diff if not isinstance(w, tuple) and base <= w < base + 4 * n]
+        if q: print(f"##   {name}: {sum(1 for w, k in q if (C[w] ^ A[w]) >> k & 1 == 0)} of {len(q)} as with the tone running")
+    if idle: e7.fw(s3p, "esp32s3"); return
+    # in the stopped state: each listed bit that holds a write
+    def dead():
+        s = steps(s3p, ["tone"]); p = s.r(P)[0]; s.w(P, p ^ 1); time.sleep(0.3); s.w(P, p); time.sleep(0.05); return s, ed(c, CH, 8), p
+    s, off, p = dead(); n = hits = 0; holds = []
+    print(f"## stopped state ({off} dBm): each listed bit inverted and put back, then +0x104 [0] inverted and put back; then the bit inverted and left, and +0x104 [0] again", flush=True)
+    for w, k in diff:
+        if (w, k) == (P, 0) or w in ((0x6a, 7), 0x60033d5c, 0x60033d90, 0x6002600c): continue
+        try:
+            was = rdw(s, w); wrw(s, w, was ^ 1 << k); ok = rdw(s, w) == was ^ 1 << k; r = [ed(c, CH, 4)]
+            if not ok: wrw(s, w, was); continue
+            n += 1; holds.append((w, k)); wrw(s, w, was); r.append(ed(c, CH, 4)); s.w(P, p ^ 1); r.append(ed(c, CH, 4)); s.w(P, p); r.append(ed(c, CH, 4))
+            wrw(s, w, was ^ 1 << k); s.w(P, p ^ 1); r.append(ed(c, CH, 4)); s.w(P, p); r.append(ed(c, CH, 4)); wrw(s, w, was)
+            if max(r) >= off + 8:
+                hits += 1; print(f"  {nm(w)}[{k}]: {' '.join(str(x) for x in r)} dBm (inverted, put back, +0x104 [0] inverted, put back; left inverted: +0x104 [0] inverted, put back)", flush=True)
+                s, off, p = dead()
+        except e8.ERR as e: print(f"  {nm(w)}[{k}]: the S3 stops answering ({type(e).__name__})", flush=True); s, off, p = dead()
+    print(f"## {n} of the {len(diff)} bits hold a write ({', '.join(f"{nm(w)}[{k}]" for w, k in holds)}); {hits} give 8 dB or more over the stopped level", flush=True)
+    for label, sel in (("all that hold a write", holds), ("those outside the four swept areas", [b for b in holds if not isinstance(b[0], tuple) and "swept" not in page(b[0])])):
+        try:
+            s, off, p = dead(); cur = {}
+            for w, k in sel: cur[w] = cur.get(w, rdw(s, w)) ^ 1 << k
+            for w, v in cur.items(): wrw(s, w, v)
+            r1 = ed(c, CH, 8); s.w(P, p ^ 1); r2 = ed(c, CH, 4); s.w(P, p); r3 = ed(c, CH, 8)
+            print(f"## {label}, {len(sel)} bits inverted together in the stopped state ({off} dBm): {r1} dBm; +0x104 [0] inverted {r2} dBm, put back {r3} dBm", flush=True)
+        except e8.ERR as e: print(f"## {label} inverted together: the S3 stops answering ({type(e).__name__})", flush=True)
+    e7.fw(s3p, "esp32s3")
+
+SYN22 = [((0x62, 2), 4), ((0x62, 2), 7), ((0x62, 3), 5), ((0x62, 4), 5), ((0x62, 8), 6), ((0x62, 9), 4), ((0x62, 9), 5), ((0x62, 11), 6),
+         ((0x63, 0), 3), ((0x63, 0), 4), ((0x63, 1), 0), ((0x63, 1), 1), ((0x63, 2), 0), ((0x63, 3), 0), ((0x63, 3), 1), ((0x63, 3), 2),
+         ((0x63, 3), 3), ((0x63, 3), 4), ((0x63, 3), 6), ((0x63, 3), 7), ((0x63, 4), 6), ((0x63, 4), 7)]
+ST3 = [((0x65, 0), 4), ((0x65, 0), 5), ((0x65, 0), 6), (e8.FE + 0x104, 0), ((0x67, 2), 5)]
+
+def part_coldpairs(s3p, c6p, a):
+    """First pass: each bit alone and each pair once, two readings a channel. A pair goes to the second pass when a channel reads 8 dB over
+    its rest level or the code is off the rails and differs from both single codes. Second pass, per pair: the code with nothing, A, B and
+    both inverted, one after the other; then three rounds of sixteen channels put back and inverted, eight readings each. Energy counts when
+    one channel is 8 dB up in all three rounds. (Other people's Wi-Fi fills two readings often and does not come three times of three.)"""
+    c = e7.fw(c6p, "esp32c6"); s, r0 = cold_up(s3p); ref = statistics.mode(held(s, r0)[0] for _ in range(8))
+    scan = lambda q=2: {ch: ed(c, ch, q) for ch in ZB}
+    rest = [scan() for _ in range(4)]; rest = {ch: max(r[ch] for r in rest) for ch in ZB}; one = {}; flag = []; n = sat = 0
+    print(f"## S3: cold start, target 2475 MHz, held code {ref:02x}; C6: sixteen channels at rest {min(rest.values())}..{max(rest.values())} dBm; 27 bits alone, then every pair", flush=True)
+    name = lambda b: f"{nm(b[0])}[{b[1]}]"
+    def put(bs):
+        cur = {}
+        for w, k in bs: cur[w] = cur.get(w, rdw(s, w)) ^ 1 << k
+        was = {w: rdw(s, w) for w in cur}
+        for w, v in cur.items(): wrw(s, w, v)
+        return was
+    def code(bs):
+        nonlocal s, r0
+        was = put(bs); x = held(s, r0)[0]
+        for w, v in was.items(): wrw(s, w, v)
+        if bs and abs(held(s, r0)[0] - ref) >= 4: s, r0 = cold_up(s3p)   # the code did not come back
+        return x
+    def first(bs):
+        was = put(bs); x = held(s, r0)[0]; e = scan(); hot = [ch for ch, p in e.items() if p >= rest[ch] + 8 and p >= -90]
+        for w, v in was.items(): wrw(s, w, v)
+        return x, hot
+    for b in SYN22 + ST3:
+        try: one[b] = code([b]); print(f"  {name(b)} alone: held code {one[b]:02x}", flush=True)
+        except e8.ERR: one[b] = None; print(f"  {name(b)} alone: the S3 stops answering", flush=True); s, r0 = cold_up(s3p)
+    for A, B in itertools.combinations(SYN22 + ST3, 2):
+        try:
+            x, hot = first([A, B]); n += 1; sat += x in RAIL
+            if hot or x not in RAIL and x not in (one[A], one[B]) and abs(x - ref) >= 2: flag.append((A, B))
+            if abs(held(s, r0)[0] - ref) >= 4: s, r0 = cold_up(s3p)
+        except e8.ERR: print(f"  {name(A)} and {name(B)}: the S3 stops answering", flush=True); s, r0 = cold_up(s3p)
+    print(f"## {n} pairs, {sat} end on a rail (00 or 7f); {len(flag)} go to the second pass", flush=True); up = syn = 0
+    for A, B in flag:
+        try:
+            x0, xa, xb, xab = code([]), code([A]), code([B]), code([A, B]); rounds = []
+            for _ in range(3):
+                off = scan(8); was = put([A, B]); on = scan(8)
+                for w, v in was.items(): wrw(s, w, v)
+                rounds.append({ch for ch in ZB if on[ch] >= off[ch] + 8})
+            hot = set.intersection(*rounds); more = abs(xab - x0) > abs(xa - x0) + abs(xb - x0) + 2 and xab not in RAIL
+            up += bool(hot); syn += more
+            print(f"  {name(A)} and {name(B)}: held code nothing {x0:02x}, first {xa:02x}, second {xb:02x}, both {xab:02x}" + ("  MORE THAN THE TWO ALONE" if more else "")
+                  + f"; energy three times of three: {', '.join(f'{zmhz(ch)} MHz' for ch in sorted(hot)) or 'none'}", flush=True)
+        except e8.ERR: print(f"  {name(A)} and {name(B)}: the S3 stops answering", flush=True); s, r0 = cold_up(s3p)
+    print(f"## second pass, {len(flag)} pairs: {up} with energy on a channel three times of three; {syn} move the code by more than the two alone and 2")
+    e7.fw(s3p, "esp32s3")
+
+def part_course(s3p, c6p, a):
+    """One C6 command takes N readings in a row; the S3 write is sent while it runs. The time of a reading is its place in the row
+    times the row's measured duration over N; the write's time is the host's clock, so it is good to a few milliseconds."""
+    c = e7.fw(c6p, "esp32c6"); N = 200
+    for label, w, k in (("front end +0x104 [0]", e8.FE + 0x104, 0), ("0x67.2 [5]", (0x67, 2), 5)):
+        for rep in range(3):
+            s = steps(s3p, ["tone"]); ed(c, CH, 2); was = rdw(s, w); marks = []
+            for what, v in (("inverted", was ^ 1 << k), ("put back", was)):
+                c.s.reset_input_buffer(); t0 = time.time(); c.s.write(f"h {CH:x} {N:x} 8\n".encode()); time.sleep(0.25); tw = time.time() - t0; wrw(s, w, v)
+                row = [int(x) for x in c.wait("H", 30).split()[2:]]; dt = (time.time() - t0) / len(row)
+                print(f"{label}, run {rep + 1}, {what} at {tw * 1e3:.0f} ms; {len(row)} readings, {dt * 1e3:.2f} ms apart, dBm:\n  " + " ".join(str(x) for x in row), flush=True)
+            time.sleep(1); print(f"  one second later: {ed(c, CH, 8)} dBm", flush=True)
+    e7.fw(s3p, "esp32s3")
 
 if __name__ == "__main__":
     if len(sys.argv) < 4: sys.exit(__doc__)
