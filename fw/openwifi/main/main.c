@@ -2,6 +2,7 @@
 /* Copyright 2026 The esp-open-radio contributors */
 /* ESP32-C6: our own Wi-Fi MAC joins an open or WPA2 network, gets an address by DHCP (lwIP) and pings the gateway.
  * Built with an empty name (-DOPENWIFI_SSID=\"\"), or after the command j alone, it only lists the networks in range.
+ * Built with -DOPENWIFI_AP=1 it is an access point of that name instead, at 192.168.4.1 with a DHCP server.
  * Console, one command per line: j [SSID [PASSWORD]] (join; the channel is fixed at build time) | r ADDR N (read words, hex) | w ADDR VALUE (hex).  A status line every second. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,10 +18,12 @@
 #include "lwip/tcpip.h"
 #include "lwip/etharp.h"
 #include "lwip/dhcp.h"
+#include "dhcpserver/dhcpserver.h"
 #include "netif/ethernet.h"
 #include "ping/ping_sock.h"
 #include "radio.h"
 #include "sta.h"
+#include "ap.h"
 
 #ifndef OPENWIFI_SSID
 #define OPENWIFI_SSID "openradio"
@@ -31,14 +34,22 @@
 #ifndef OPENWIFI_PASSWORD
 #define OPENWIFI_PASSWORD NULL
 #endif
+#ifdef OPENWIFI_AP
+#define IS_AP 1
+#else
+#define IS_AP 0
+#endif
 static struct sta sta;
+static struct ap ap;                /* built with OPENWIFI_AP: in place of sta */
+static uint8_t mac[6];
 static struct netif nif;
-static SemaphoreHandle_t lock;      /* sta and the transmit slot: the MAC loop and the lwIP thread both send */
+static SemaphoreHandle_t lock;      /* sta, ap and the transmit slot: the MAC loop and the lwIP thread both send */
 static volatile uint32_t pings_ok, pings_lost;
 static bool pinging;
 
 void wpa_random(uint8_t *p, size_t n) { esp_fill_random(p, n); }
 void sta_tx(const uint8_t *f, size_t n) { radio_tx(f, n); }
+void ap_tx(const uint8_t *f, size_t n) { radio_tx(f, n); }
 void sta_found(const uint8_t *ssid, size_t n, const uint8_t bssid[6], int channel, const char *security)
 {
     char name[33]; for (size_t i = 0; i < n; i++) name[i] = ssid[i] < ' ' || ssid[i] > '~' ? '?' : ssid[i];
@@ -51,20 +62,28 @@ static err_t link_output(struct netif *n, struct pbuf *p)
     if (p->tot_len > sizeof eth) return ERR_BUF;
     xSemaphoreTake(lock, portMAX_DELAY);
     pbuf_copy_partial(p, eth, p->tot_len, 0);
-    int e = sta_send_eth(&sta, eth, p->tot_len);
+    int e = IS_AP ? ap_send_eth(&ap, eth, p->tot_len) : sta_send_eth(&sta, eth, p->tot_len);
     xSemaphoreGive(lock);
     return e ? ERR_CONN : ERR_OK;
 }
 
 static err_t nif_init(struct netif *n)
 {
-    n->name[0] = 'o'; n->name[1] = 'w'; n->mtu = RADIO_MTU; n->hwaddr_len = 6; memcpy(n->hwaddr, sta.mac, 6);
+    n->name[0] = 'o'; n->name[1] = 'w'; n->mtu = RADIO_MTU; n->hwaddr_len = 6; memcpy(n->hwaddr, mac, 6);
     n->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
     n->output = etharp_output; n->linkoutput = link_output;
     return ERR_OK;
 }
 
 static void add_netif(void *arg) { netif_add(&nif, NULL, NULL, NULL, NULL, nif_init, tcpip_input); netif_set_default(&nif); netif_set_up(&nif); }
+static void leased(void *arg, u8_t ip[4], u8_t m[6]) { printf("LEASE %u.%u.%u.%u " MACSTR "\n", ip[0], ip[1], ip[2], ip[3], MAC2STR(m)); }
+static void start_ap(void *arg)
+{
+    dhcps_t *d = dhcps_new();
+    ip4_addr_t ip, mask; IP4_ADDR(&ip, 192, 168, 4, 1); IP4_ADDR(&mask, 255, 255, 255, 0);
+    netif_set_addr(&nif, &ip, &mask, &ip); netif_set_link_up(&nif); 
+    dhcps_set_new_lease_cb(d, leased, NULL); dhcps_start(d, &nif, ip);      /* the server calls it without checking that it is set */
+}
 static void link_up(void *arg) { netif_set_link_up(&nif); dhcp_start(&nif); }
 static void link_down(void *arg) { dhcp_stop(&nif); netif_set_link_down(&nif); }
 
@@ -85,28 +104,37 @@ static void command(char *l)
     char *end; uint32_t a = strtoul(l + 1, &end, 16), b = strtoul(end, NULL, 16);
     if (*l == 'r') { printf("R %08" PRIx32, a); for (uint32_t i = 0; i < b; i++) printf(" %08" PRIx32, *(volatile uint32_t *)(a + 4 * i)); printf("\n"); }
     else if (*l == 'w') { *(volatile uint32_t *)a = b; printf("W %08" PRIx32 " %08" PRIx32 "\n", a, *(volatile uint32_t *)a); }
-    else if (*l == 'j') { uint8_t m[6]; memcpy(m, sta.mac, 6); char *name = strtok(l + 1, " "), *pw = strtok(NULL, " "); xSemaphoreTake(lock, portMAX_DELAY); sta_init(&sta, m, name ? name : "", pw); xSemaphoreGive(lock); printf("J %s\n", sta.ssid_len ? name : "(scan)"); }
+    else if (*l == 'j' && !IS_AP) { char *name = strtok(l + 1, " "), *pw = strtok(NULL, " "); xSemaphoreTake(lock, portMAX_DELAY); sta_init(&sta, mac, name ? name : "", pw); xSemaphoreGive(lock); printf("J %s\n", sta.ssid_len ? name : "(scan)"); }
 }
 
 void app_main(void)
 {
     static const char *const NAME[] = { "scan", "auth", "assoc", "keys", "up" };
     static uint8_t frame[STA_FRAME_MAX], eth[STA_FRAME_MAX];
-    static char line[64]; size_t ln = 0; uint8_t mac[6]; uint32_t said = 0; enum sta_state was = STA_SCAN;
+    static char line[64]; size_t ln = 0; uint64_t beacon = 0; uint32_t said = 0; enum sta_state was = STA_SCAN;
     nvs_flash_init(); esp_read_mac(mac, ESP_MAC_WIFI_STA);
     lock = xSemaphoreCreateMutex(); sta_init(&sta, mac, OPENWIFI_SSID, OPENWIFI_PASSWORD);
+    if (IS_AP) ap_init(&ap, mac, OPENWIFI_SSID, OPENWIFI_PASSWORD, OPENWIFI_CHANNEL);
     printf("OPENWIFI ready " MACSTR "\n", MAC2STR(mac)); fflush(stdout);
     radio_on(OPENWIFI_CHANNEL); printf("radio on, channel %d\n", OPENWIFI_CHANNEL);
     tcpip_init(NULL, NULL); tcpip_callback(add_netif, NULL);
+    if (IS_AP) tcpip_callback(start_ap, NULL);
     for (;;) {
         uint32_t now = esp_timer_get_time() / 1000; size_t n;
         while ((n = radio_rx(frame, sizeof frame))) {
-            xSemaphoreTake(lock, portMAX_DELAY); size_t e = sta_rx(&sta, frame, n, eth); xSemaphoreGive(lock);
+            xSemaphoreTake(lock, portMAX_DELAY); size_t e = IS_AP ? ap_rx(&ap, frame, n, esp_timer_get_time(), eth) : sta_rx(&sta, frame, n, eth); xSemaphoreGive(lock);
             if (!e) continue;
             struct pbuf *p = pbuf_alloc(PBUF_RAW, e, PBUF_RAM);
             if (p) { pbuf_take(p, eth, e); if (nif.input(p, &nif) != ERR_OK) pbuf_free(p); }
         }
-        xSemaphoreTake(lock, portMAX_DELAY); sta_tick(&sta, now); enum sta_state st = sta.state; xSemaphoreGive(lock);
+        xSemaphoreTake(lock, portMAX_DELAY); int stations = 0;
+        if (IS_AP) {
+            uint64_t us = esp_timer_get_time();
+            if (us >= beacon) { ap_beacon(&ap, us); beacon = beacon && us - beacon < AP_BEACON_US ? beacon + AP_BEACON_US : us + AP_BEACON_US; }
+            ap_tick(&ap, us);
+            for (int i = 0; i < AP_STA_MAX; i++) stations += ap_ready(&ap, i);
+        } else sta_tick(&sta, now);
+        enum sta_state st = sta.state; xSemaphoreGive(lock);
         if (st != was) {
             printf("STATE %s -> %s, status %u\n", NAME[was], NAME[st], sta.status);
             if (st == STA_UP) tcpip_callback(link_up, NULL);
@@ -118,7 +146,8 @@ void app_main(void)
         }
         if (now - said >= 1000) {
             said = now;
-            printf("S %s rx %" PRIu32 " dropped %" PRIu32 " tx %" PRIu32 " failed %" PRIu32 "\n", NAME[st], radio_rx_count, radio_rx_dropped, radio_tx_count, radio_tx_failed);
+            if (IS_AP) printf("AP stations %d ", stations);
+            printf("S %s rx %" PRIu32 " dropped %" PRIu32 " tx %" PRIu32 " failed %" PRIu32 "\n", IS_AP ? "ap" : NAME[st], radio_rx_count, radio_rx_dropped, radio_tx_count, radio_tx_failed);
         }
         for (int c; (c = fgetc(stdin)) != EOF;) {
             if (c == '\n' || c == '\r') { line[ln] = 0; if (ln) command(line); ln = 0; } else if (ln < sizeof line - 1) line[ln++] = c;

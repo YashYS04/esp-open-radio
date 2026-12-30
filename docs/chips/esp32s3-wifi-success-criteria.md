@@ -64,6 +64,6 @@ Everything here runs on the `sim` simulator and is a model result, not silicon e
 | AP-1 (softap) | every gap between consecutive DUT Beacons within Beacon Interval x 1024 us +/- 2 ms (test band: allows medium-access delay, catches a missed TBTT) | outside |
 | AP-2 (softap) | Beacon: SSID `openradio-ap`, Supported Rates, DS Parameter Set = 1, Capability ESS 1 IBSS 0 Privacy 1, RSNE with pairwise 00-0F-AC:4 and AKM 00-0F-AC:2 or :8 | otherwise |
 | AP-6 (softap) | Timestamps strictly increase and (Ts_n - Ts_0) - (t_n - t_0) within 100 ppm x elapsed + 32 us | otherwise |
-| AP-3/4/5 | Probe Response to a station's Probe Request; Auth seq 2 status 0 and Association Response status 0 with AID 1..2007; 4-way msgs 1 and 3 with valid MIC | otherwise |
+| AP-3/4/5 | Probe Response within 100 ms of a station's Probe Request; Auth seq 2 status 0 and Association Response status 0 with AID 1..2007, then Beacons for at least 2 s with no gap over 500 ms and no Timestamp that goes back; 4-way msgs 1 and 3 with the same nonce and a valid MIC | otherwise |
 
 Must: 0 FAIL on every judgeable row. A run is valid only when every control row is explained in docs/test-coverage-wifi.md.

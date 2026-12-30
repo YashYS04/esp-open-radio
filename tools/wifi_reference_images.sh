@@ -28,7 +28,12 @@ build() {  # name app-dir [extra sdkconfig line...]
 build station      "$ex/getting_started/station" 'CONFIG_ESP_WIFI_SSID="openradio"' 'CONFIG_ESP_WIFI_PASSWORD="openradio-pass"'
 build station_open "$ex/getting_started/station" 'CONFIG_ESP_WIFI_SSID="openradio"' 'CONFIG_ESP_WIFI_PASSWORD=""' \
     CONFIG_ESP_WIFI_AUTH_OPEN=y
-build softap       "$ex/getting_started/softAP"  'CONFIG_ESP_WIFI_SSID="openradio-ap"' 'CONFIG_ESP_WIFI_PASSWORD="openradio-pass"' \
-    CONFIG_ESP_WIFI_CHANNEL=1
+# WPA2-PSK only. The example offers WPA3 and requires protected management frames; the scripted station then picks key types
+# that AP-4 and AP-5 do not judge.
+rm -rf "$out/softap-src"; cp -R "$ex/getting_started/softAP" "$out/softap-src"
+sed -i.orig 's/\.required = true/.required = false/' "$out/softap-src/main/softap_example_main.c"
+! cmp -s "$out/softap-src/main/softap_example_main.c"{,.orig} || { echo "softAP example changed: .required = true not found"; exit 1; }
+build softap       "$out/softap-src" 'CONFIG_ESP_WIFI_SSID="openradio-ap"' 'CONFIG_ESP_WIFI_PASSWORD="openradio-pass"' \
+    CONFIG_ESP_WIFI_CHANNEL=1 CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
 build scan         "$ex/scan"
 git -C "$IDF_PATH" describe --tags --always > "$out/IDF_VERSION"

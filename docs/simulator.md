@@ -25,8 +25,8 @@ Counts from simulator 0.11.11. The current ones are in the summary of each CI ru
 | `central` | our central against a stock peripheral | 4 of 6 |
 | `ble-checks-esp32c3`, `ble-checks-esp32s3` | Bluetooth registers read back as on a board | 29, 201 |
 | `wifi-checks-esp32c3`, `wifi-checks-esp32s3` | writable bits of the Wi-Fi MAC as on a board | 1, 1 |
-| `wifi-conformance-esp32c3`, `wifi-conformance-esp32s3` | Espressif's Wi-Fi driver against 802.11 requirements | 31, 31 |
-| `openwifi-esp32c6` | **our own** Wi-Fi station (`fw/openwifi`) against the same requirements | 26 |
+| `wifi-conformance-esp32c3`, `wifi-conformance-esp32s3` | Espressif's Wi-Fi driver against 802.11 requirements | 34, 34 |
+| `openwifi-esp32c6` | **our own** Wi-Fi station and access point (`fw/openwifi`) against the same requirements | 31 |
 
 The fault cases match failures by symptom, not by row, so their open bugs are in `KNOWN` and `SIM_ISSUE` in
 `tools/sim_faults.py`, under the same rule: anything not listed fails.
@@ -73,10 +73,9 @@ The fault cases match failures by symptom, not by row, so their open bugs are in
 | wifi-checks-esp32c3, wifi-checks-esp32s3 | `SLOT-*`, `RXL-1 *`, `INT-*` | simulator | Wi-Fi MAC transmit slots, receive list and interrupt words do not behave as on the board |
 | wifi-conformance-esp32c3, wifi-conformance-esp32s3, openwifi-esp32c6 | `ACK-2`, `ACK-3` | simulator | The capture leaves out frames the medium lost, so copies cannot be counted |
 | wifi-conformance-esp32c3, wifi-conformance-esp32s3, openwifi-esp32c6 | `ACK-5` | simulator | It delivers and acknowledges a scripted frame that is addressed to another station |
-| wifi-conformance-esp32c3, wifi-conformance-esp32s3 | `AP-3`, `AP-4`, `AP-5` | test | The simulator can now play a station (simulator issue 6017, closed); the rows are not written |
 | openwifi-esp32c6 | `RX-3` | controller | A repeated frame is delivered twice when another traffic class came between (#175) |
 | openwifi-esp32c6 | `ACK-4` | controller | A frame that gets no acknowledgement is not sent again (#151) |
-| openwifi-esp32c6 | `AP-*` | controller | Access point mode is not implemented (#68) |
+| openwifi-esp32c6 | `AP-6` | test | 4 of 29 beacon timestamps are off by up to 100 us; Espressif's driver on the C6 misses the limit here too (3 of 31) |
 <!-- split:end -->
 
 Not in any suite: the Bluetooth controller of the ESP32-C5 and C6 (`gen2.c`, no lane yet, #75, #80), the S31 (no controller yet, #42), P7 to P10 of the phone sheet, and

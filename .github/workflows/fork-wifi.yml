@@ -36,10 +36,10 @@ jobs:
         env:
           FORK: ${{ runner.temp }}/fork
         run: |
-          for f in station.bin station_open.bin scan.bin simulator.md; do
+          for f in station.bin station_open.bin scan.bin softap.bin simulator.md; do
             [ -f "$FORK/$f" ] && [ ! -L "$FORK/$f" ] && [ "$(stat -c %s "$FORK/$f")" -le 2097152 ] || { echo "missing or odd: $f"; exit 1; }
           done
-          for i in station station_open scan; do install -D -m 644 "$FORK/$i.bin" images/$i/openwifi.bin; done
+          for i in station station_open scan softap; do install -D -m 644 "$FORK/$i.bin" images/$i/openwifi.bin; done
           install -m 644 "$FORK/simulator.md" docs/simulator.md
 
       - name: Install the simulator
