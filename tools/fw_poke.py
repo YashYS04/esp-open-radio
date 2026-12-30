@@ -10,12 +10,14 @@ import os, sys, time, serial
 # Per chip (POKE_CHIP, default esp32c5): published ESP-IDF v6.1 addresses MODEM_SYSCON_MODEM_RST_CONF, MODEM_SYSCON_CLK_CONF and
 # INTMTX/INTERRUPT_CORE0_INT_STATUS_REG_0; TICK is the free-running counter measured in E214 (C5) and E198 (C6).
 CHIP = os.environ.get("POKE_CHIP", "esp32c5")
+# esp32 (original, LX6): published ESP-IDF v5.4 DPORT_CORE_RST_EN_REG, DPORT_WIFI_CLK_EN_REG and DPORT_PRO_INTR_STATUS_0_REG; no tick counter measured yet.
 RST_CONF, CLK_CONF, INT_STATUS, TICK = {"esp32c5": (0x600a9c10, 0x600a9c04, 0x60010150, 0x600ad800),
-                                        "esp32c6": (0x600a9810, 0x600a9804, 0x60010134, 0x600ad000)}[CHIP]
-TICK_HZ = {"esp32c5": 1.2e6, "esp32c6": 1.0e6}[CHIP]
-MAC_TABLE = {"esp32c5": "e213-c5-bt-mac-table.txt", "esp32c6": "e262-c6-bt-mac-table.txt"}[CHIP]   # in docs/reference
+                                        "esp32c6": (0x600a9810, 0x600a9804, 0x60010134, 0x600ad000),
+                                        "esp32": (0x3ff000d0, 0x3ff000cc, 0x3ff000ec, None)}[CHIP]
+TICK_HZ = {"esp32c5": 1.2e6, "esp32c6": 1.0e6}.get(CHIP)
+MAC_TABLE = {"esp32c5": "e213-c5-bt-mac-table.txt", "esp32c6": "e262-c6-bt-mac-table.txt"}.get(CHIP)   # in docs/reference
 # MAC words a chip needs besides the common set-up of E216 and E217. C6: +0x650[9:0] = 142, the gap before an answer and before a receive; a Mac as central accepts 138 to 146 (E267).
-MAC_SETUP = {"esp32c5": (), "esp32c6": ((0x650, 0x0028008e),)}[CHIP]
+MAC_SETUP = {"esp32c5": (), "esp32c6": ((0x650, 0x0028008e),)}.get(CHIP, ())
 
 class Fw:
     def __init__(self, port, reset=True):
