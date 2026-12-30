@@ -10289,3 +10289,36 @@ central. This entry was written from the commit messages of the work; the raw ou
 - The CPU cycle counter loses time while the C6 idles, so `gen2.c` times events with `esp_timer`.
 
 E253 and E263 measure the gap word again, on air and against another board.
+
+### E268 -- Original ESP32: the Bluetooth block at power-on, and which of its bits hold a write (2026-12-30)
+
+Setup: ESP32-D0WD-V3 rev v3.1, 40 MHz crystal, ESP-IDF v5.4.4, `fw/poke` built with `-DIDF_TARGET=esp32` (own writes only, no vendor
+Bluetooth library linked, PHY not enabled), `POKE_CHIP=esp32 tools/fw_poke.py`. Each run starts from a reset by the EN pin. Raw output:
+`docs/reference/e268-esp32-btdm-poweron.txt`. Issue #251.
+
+Starting map: the register file for this block in [esp-pacs](https://github.com/TarlogicSecurity/esp-pacs) (`esp32/svd/patches/btdm.yml`,
+Apache-2.0 or MIT) by Antonio Vázquez Blanco and Tarlogic Security. Its 42 registers are treated as claims and compared below.
+
+**MEASURED.**
+
+- Before the clock command (`m b`), `DPORT_WIFI_CLK_EN_REG` reads `fffc8000` and all 1024 words at `0x3ff71000` read 0, the version
+  words included. After it the clock word reads `ffff8bc9` and the block is live.
+- Version words: `+0x004` = `08000b00`, `+0x204` = `08000900`. Neither holds a write.
+- 44 words are non-zero at power-on, all below `+0x400`. Null arm: a second reset and read, 0 of 1024 words differ.
+- 129 words hold a write, 2698 bits, all below `+0x400`: 34 in `+0x000`, 34 in `+0x100`, 30 in `+0x200`, 31 in `+0x300`.
+- Writing all ones to `+0x000` from a zeroed block puts 25 non-zero defaults of `+0x000..+0x1ff` back (every one that had been zeroed). Writing all ones to `+0x200`
+  does the same for 14 words of `+0x200..+0x3ff`. Each also zeroes `+0x020`, `+0x21c` and `+0x220`.
+- Interrupt words: with all ones in `+0x00c`, `+0x010` reads `00010000`; a write to `+0x018` clears `+0x014`. On the other half a write
+  to `+0x218` clears `+0x210` and `+0x214`.
+- A write to `+0x01c` makes `+0x020` and `+0x220` read the same non-zero count (`12b`), and `+0x21c` read `07ffffff`; a write to `+0x21c`
+  later reads `14b` in both. The count runs with no vendor code started.
+
+Against the esp-pacs file: 42 of 42 registers are where it puts them, as far as this test can tell. The 10 it marks read-only hold no
+write, 28 of the others hold one, and the last 4 (`+0x018`, `+0x218`, `+0x220`, `+0x260`) hold no write, which a
+command or status word would also do. 101 writable words are not in the file, 66 of them in `+0x000..+0x1ff`.
+
+**INFERRED.** `+0x000` and `+0x200` each carry a reset bit for their half of the block; which bit was not isolated (all ones were
+written). `+0x020` and `+0x220` are one sampled clock. The step between two samples was not timed, so its unit is not known.
+
+Not done: one bit at a time in `+0x000` and `+0x200`; the clock's rate; the radio and baseband blocks; any of it with the PHY enabled; a
+comparison with the C3 and S3 layouts (last item of #251).
