@@ -10548,3 +10548,30 @@ and 6-9a with what each block does in plain words.
 **Firmware:** `h 0` reads without setting the channel; `sdkconfig.defaults` now keeps the 802.15.4 driver out of the
 default build, which did not link with it on the C6.
 
+### E269 -- S3: the analog bring-up as a ladder of stages; steps against levels; bits that act only in one state (2026-12-29)
+
+**Why:** a single bit inverted against one fixed state cannot find a bring-up: a bit can act only once the stages
+before it are in place (E249's control: contents without order give no tone). **Method:** five stages, each with
+something we read ourselves (Table 5-35f of the reference). Tool `tools/trace/e269_ladder.py`; the ESP32-C6 is the
+energy meter (`fw/poke` with `sdkconfig.ed`) or the tone source (default build). Raw output `docs/reference/e269-*.txt`.
+MEASURED unless marked.
+
+- **Knock-out** (`knocktx`, `knockrx`, `ladder`): 79 tone bits and 121 receiver bits inverted and put back under the
+  vendor's tone and receive test, reading the synthesiser's registers, the signal's level and frequency, and whether it
+  returns. Placed: 30 on the synthesiser, 31 that move the frequency with its registers unchanged, 4 shared by both
+  paths, 25 receive only, 34 transmit only, 58 nothing this time.
+- **Steps:** front end `+0x104` [0] inverted gives 18 dB more for tens of milliseconds, then the tone stops for good;
+  6723 holding bits pulsed after it do not bring it back (`restart`), the vendor's tone call does. `0x67.2` [5]
+  inverted and put back leaves the tone 18 to 23 dB stronger. `+0x06C` [19:15] act in E249's ordered sweep and not here.
+- **Order among level bits:** 2070 ordered pairs of the 46 bits that cost 20 dB: the tone always returns (`pairs`).
+- **From the cold start, against the synthesiser's own code** (`coldsynth`): 6787 holding bits, 26 move the held code,
+  five outside the synthesiser blocks (`0x61.6` [6], [7], `0x6A.1` [0] to [2]); seven were "none seen" before.
+- **Receiver sweep in the stage-2 state, second board's tone on:** 6222 bits, 80 change the capture, none lets a tone in.
+
+**Result:** the cold start reaches stage 2 (the synthesiser's code follows our target). Stage 3 has no reading from
+the cold start. **Not measured:** the oscillator's real frequency from the cold start; which earlier write makes
+`+0x06C` act; pairs from the cold start; what the tone call writes outside the four areas swept; the C6.
+**Limit:** the first `coldsynth` run was thrown away: the code drifted one step as the chip warmed and the fixed
+reference marked every later bit; the tool now compares with the last search that had nothing inverted. The time
+course of `+0x104` [0] and `0x67.2` [5] was read by hand, twice each, and has no raw file.
+
