@@ -7,7 +7,7 @@ directly. It works with NimBLE in C and TrouBLE in Rust.
 
 Written by [Ahnaf Shahriar](https://github.com/ShahriarAhnaf) at Simantic.
 
-[How we replaced the ESP32 BLE controller](https://simantic.com/blog/esp-open-radio-esp32-c3) · [Testing packet loss and clock drift in Pyrite](https://simantic.com/pyrite#esp-open-radio)
+[How we replaced the ESP32 BLE controller](https://simantic.com/blog/esp-open-radio-esp32-c3) · [ESP Open Radio on the Pyrite demos page](https://simantic.com/pyrite#esp-open-radio)
 
 ![On the ESP32-C3 and S3, blecore replaces libbtdm_app between the NimBLE host and the radio. Espressif’s libphy still handles RF calibration.](docs/assets/stack-comparison.svg)
 
