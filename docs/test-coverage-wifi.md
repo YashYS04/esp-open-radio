@@ -13,7 +13,7 @@
 | `AP-6` | fails: 4 of 29 timestamps off. Espressif's driver on the C6: 3 of 31 |
 
 - The station also got an address by DHCP over the encrypted link.
-- The control, Espressif's softAP example, is now built without WPA3. Its default offers both, the scripted station then takes WPA3, and `AP-4` and `AP-5` judge WPA2 only.
+- The control, Espressif's softAP example, is now built for plain WPA2-PSK. As shipped it offers WPA3 and requires protected management frames; the scripted station then uses SAE or PSK-SHA256 keys, which `AP-4` and `AP-5` do not judge.
 - The first build crashed when the DHCP server gave out an address, after a correct handshake, and `AP-4` passed all the same. The row now also asks for 2 s of beacons without a restart: the crashing image fails it, the corrected one passes.
 
 ## 2026-12-29, simulator 0.12.1: 1500-byte packets and scanning
