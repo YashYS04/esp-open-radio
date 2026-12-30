@@ -23,7 +23,7 @@ import fw_poke
 
 FE, RF, BB, ANA_CONF, SRC = 0x60006000, 0x6001c000, 0x6001d000, 0x60008034, 0x60033d90
 BLOCKS = {0x61: 9, 0x62: 13, 0x63: 6, 0x64: 11, 0x65: 3, 0x66: 11, 0x67: 57, 0x69: 9, 0x6a: 8, 0x6b: 12, 0x6d: 15}
-STOPS = {(0x61, 0), (0x61, 5), (0x61, 8), (0x6a, 4), (0x6d, 6)}   # registers with a bit that stops the chip (Section 5.6.5): not swept
+STOPS = {(0x61, 0), (0x61, 5), (0x61, 8), (0x6a, 4), (0x6d, 6), (0x6d, 4), (0x6d, 5), (0x6d, 7), (0x6d, 13)}   # registers with a bit that stops the chip (Section 5.6.5): not swept; 0x6d 4, 5, 7, 13 are the regulator codes and switches of ESP-IDF's published regi2c_dig_reg.h, left alone
 ERR = (TimeoutError, OSError, ValueError, IndexError)
 FINE = float(os.environ.get("E248_FINE", "0"))   # also report a mean that moves by more than this many counts
 KEYS = ("n", "chg", "small", "minI", "maxI", "minQ", "maxQ", "sumI", "sumQ", "gmin", "gmax")

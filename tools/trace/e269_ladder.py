@@ -368,13 +368,6 @@ def part_snap(s3p, c6p, a):
     page = lambda w: "analog block" if isinstance(w, tuple) else next(n for n, b, k in PAGES if b <= w < b + 4 * k)
     for w, k in diff: print(f"  {nm(w)}[{k}]: differs between the tone running and {'the bring-up alone' if idle else 'stopped'} ({page(w)})")
     per = collections.Counter(page(w) for w, _ in diff); print("## per page: " + "; ".join(f"{n}: {k}" for n, k in per.items()))
-    # the same bits from our own cold start: as in which of the two states? Compared in memory; only the counts are printed.
-    s = s3_cold(s3p); C = snapshot(s, skip); A, D = cyc[0][0][0], cyc[0][1][0]
-    asA = sum(1 for w, k in diff if (C[w] ^ A[w]) >> k & 1 == 0)
-    print(f"## our cold start: of the {len(diff)} bits, {asA} read as with the tone running, {len(diff) - asA} as in the other state", flush=True)
-    for name, base, n in PAGES:
-        q = [(w, k) for w, k in diff if not isinstance(w, tuple) and base <= w < base + 4 * n]
-        if q: print(f"##   {name}: {sum(1 for w, k in q if (C[w] ^ A[w]) >> k & 1 == 0)} of {len(q)} as with the tone running")
     if idle: e7.fw(s3p, "esp32s3"); return
     # in the stopped state: each listed bit that holds a write
     def dead():

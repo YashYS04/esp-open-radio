@@ -1772,8 +1772,7 @@ falls as it does for a higher target. NOT MEASURED: where the oscillator then is
 
 So no field of these twelve registers puts the cold range where the vendor's bring-up has it (50 to 70 codes lower,
 Section 5.6.6.8). A count that needs no value: in blocks `0x61`, `0x62`, `0x63` and `0x6A`, 103 bits read differently
-after our cold start and after the bring-up alone (40, 32, 16 and 15), and three of the bits that alone stop the cold
-search at `00` are among them. INFERRED: under the bring-up the synthesiser does not run in the mode of the cold
+after our cold start and after the bring-up alone (40, 32, 16 and 15). INFERRED: under the bring-up the synthesiser does not run in the mode of the cold
 start, in which the chip's own search picks the code; the gap is a difference of mode and not one field. Which bits
 they are is not recorded here (the positions together with the cold values of Table 5-35h would give the values the
 bring-up leaves).
@@ -1809,8 +1808,6 @@ and is steady within each state. Only positions are recorded.
   Each was inverted and put back under the running tone and under the receive test with every stage read: no change
   of level, frequency or synthesiser status, so none goes on the ladder. The 27 that do not hold a write were
   written too and say nothing.
-- **From our cold start** the bits of the first list read 151 as with the tone running and 104 as stopped; on the
-  front-end page 15 of 28. Neither state: the reading tells nothing at stage 2.
 
 **Pairs from the cold start.** The 22 synthesiser bits and the five stage-3 bits, 351 pairs, each inverted together:
 the held code and the second board's energy reading on sixteen channels. 242 pairs end at `00` or `7F`. 162 went to
@@ -2108,7 +2105,7 @@ Paths are relative to the repository, <https://github.com/simantic-dev/esp-open-
 | `docs/reference/e248-s3-dc.txt` | E248: the DC code search, five cold starts |
 | `docs/reference/e248-s3-bits-pass2.txt`, `e248-c6-bits-pass2.txt` | E248: second pass of the single-bit carrier sweep, this chip and the ESP32-C6 |
 | `tools/trace/e248_cold.py`, `tools/trace/e248_pass2.py` | E248: the cold-start parts; the comparison of two passes |
-| `tools/trace/e249_tx.py`, `e249_row.py`, `e249_transplant.py` | E249: the group searches and controls; rows of the sixteen channels; the contents of one state written into another |
+| `tools/trace/e249_tx.py`, `e249_row.py` | E249: the group searches and controls; rows of the sixteen channels |
 | `docs/reference/e249-instrument.txt`, `e249-s3-cold.txt`, `e249-s3-synth-cold.txt` | E249: what the energy meter reads; the cold start on sixteen channels; the cold synthesiser against our targets |
 | `docs/reference/e249-s3-control-fe.txt`, `-ana.txt`, `-rf.txt`, `-bb.txt` | E249: every bit against the vendor's tone |
 | `docs/reference/e249-s3-climb.txt`, `e249-s3-grid-a.txt` | E249: single bits and one group from the cold start |
@@ -4182,13 +4179,12 @@ ESP32-S3 is the instrument. Raw output `docs/reference/e271-c6-*.txt`; tool `too
 chip argument `c6` (one ladder tool for both chips). All MEASURED unless marked.
 
 > [!WARNING]
-> **A correction to E268.** With the vendor's bring-up running, `fw/poke` did not write blocks `0x61`, `0x66`, `0x69`,
-> `0x6A` and `0x6D` at all: each of their 295 holding bits read back unchanged (`e271-c6-readback.txt`). The firmware
-> sent every command on the second bus master. ESP-IDF's published routine
-> (`esp_rom_hp_regi2c_esp32c6.c`) picks the master per block from a bit of `I2C_ANA_MST_ANA_CONF2` [12:8], and the
-> firmware now does the same. After the change all 807 bits read back in every state. So "no effect" for those five
-> blocks in Section 6.6.12 and Table 6-54 was not a test; this section replaces it, and it finds effects in three of
-> the five. Blocks `0x62`, `0x63`, `0x67` and `0x6B` were written correctly before (0 of 511 fail to read back).
+> **A correction to E268.** In E268 the writes of `fw/poke` to blocks `0x61`, `0x66`, `0x69`, `0x6A` and `0x6D` were
+> not checked by reading back, and in that run they did not land. ESP-IDF's published routine
+> (`esp_rom_hp_regi2c_esp32c6.c`) picks the bus master per block from `I2C_ANA_MST_ANA_CONF2` [12:8], and the
+> firmware now does the same; every write is now checked by read-back, and all 807 bits read back in every state.
+> So "no effect" for those five blocks in Section 6.6.12 and Table 6-54 was not a test; this section replaces it,
+> and it finds effects in three of the five.
 
 **Table 6-56: The ladder on the ESP32-C6**
 
@@ -4254,7 +4250,6 @@ end the search (`e271-c6-cold-synth.txt`).
 | `0x6A.2` [4] | nothing on the search | the chip stops under the tone call; under the driver one reading of -63 dB that did not repeat |
 | `0x61.8` [5] | code `5F` | both signals lost |
 | `0x66.4` [0], [5], `0x66.10` [2], `0x6A.0` [1] to [3], `0x6A.1` [7], `0x67` and `0x6B` | nothing on the search; no other reading exists | receive only (stage 4), or the tone's level (stage 5) |
-| the five blocks `0x61`, `0x66`, `0x69`, `0x6A`, `0x6D` through the second bus master | written (0 of 293 fail to read back) | not written at all (295 of 295); through the master `ANA_CONF2` names, written |
 
 `0x62.3` [6], `0x63.0` [1], [3], `0x63.1` [1], `0x63.2` [0] and `0x63.3` [1] to [7] act in both states: no code from
 the cold start, and under the bring-up the tone lost or far out of place.

@@ -344,8 +344,8 @@ static uint32_t ana(uint32_t block, uint32_t reg, int data)
 static const uint8_t ana_blk[] = { 0x61, 0x62, 0x63, 0x66, 0x67, 0x69, 0x6a, 0x6b, 0x6d }, ana_sel[] = { 8, 5, 4, 7, 2, 9, 6, 3, 10 };
 static uint32_t ana(uint32_t block, uint32_t reg, int data)
 {
-    /* E271: the five published blocks are on the first master when their bit of ANA_CONF2 [12:8] is set, as ESP-IDF's
-     * esp_rom_hp_regi2c_esp32c6.c reads it; after the vendor's bring-up a command on the second master does not reach them. */
+    /* E271: the five published blocks use the master their bit of ANA_CONF2 [12:8] names, as ESP-IDF's
+     * esp_rom_hp_regi2c_esp32c6.c reads it. */
     static const uint8_t pub[] = { 0x6a, 0x66, 0x61, 0x69, 0x6d };
     uint32_t sel = 8, v = 0, conf, c0, c1, c2, cmd = 0x600af804;
     for (unsigned k = 0; k < sizeof ana_blk; k++) if (ana_blk[k] == block) sel = ana_sel[k];

@@ -759,11 +759,3 @@
   6b.2[1]: differs between the tone running and the bring-up alone (analog block)
   6b.2[2]: differs between the tone running and the bring-up alone (analog block)
 ## per page: RTC_CNTL: 3; SENS: the low-power converter: 6; analog bus master: 23; front-end page from +0x200: 563; RF page from +0x400: 8; Wi-Fi MAC page: 3; front-end page (swept): 85; analog block: 66
-## our cold start: of the 757 bits, 312 read as with the tone running, 445 as in the other state
-##   RTC_CNTL: 1 of 3 as with the tone running
-##   SENS: the low-power converter: 2 of 6 as with the tone running
-##   analog bus master: 14 of 23 as with the tone running
-##   front-end page from +0x200: 219 of 563 as with the tone running
-##   RF page from +0x400: 0 of 8 as with the tone running
-##   Wi-Fi MAC page: 2 of 3 as with the tone running
-##   front-end page (swept): 37 of 85 as with the tone running

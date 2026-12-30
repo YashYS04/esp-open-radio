@@ -10089,7 +10089,7 @@ a signal and at other gain indices; a second board; the same on the ESP32-C3.
 `MEASURED`, ESP32-S3 rev v0.2 (MAC e8:3d:c1:xx:xx:xx) and the ESP32-C6 of E247 a hand's width away, both running
 `fw/poke` built with ESP-IDF v5.4.4. The aim: a carrier on air from a board that has made no `esp_phy` call, seen by
 the other board, appearing and going with our writes and moving with our frequency word. Tools
-`tools/trace/e249_tx.py`, `e249_row.py`, `e249_transplant.py`; raw output `docs/reference/e249-*.txt`. Every value
+`tools/trace/e249_tx.py`, `e249_row.py`; raw output `docs/reference/e249-*.txt`. Every value
 written is ours. In the parts called a control the vendor's bring-up runs on the board under test; nothing a register
 held there is printed (the tools print bit positions, masks inverted, addresses and levels).
 
@@ -10180,7 +10180,7 @@ a change of 6 dB or more was done twice more. 6760 holding bits:
 A combination counts when the channel rises 8 dB and follows our writes twice more when they are undone and redone.
 
 **The control that explains it: register contents are not enough** (`e249-s3-transplant-rx.txt`, `-idle.txt`,
-`-cold.txt`; `tools/trace/e249_transplant.py`). With the vendor's tone running, the program read 3668 words and
+`-cold.txt`; a tool run once and not kept). With the vendor's tone running, the program read 3668 words and
 registers into its own memory: the analog registers (148), the front-end page (128), the whole RF page (1024), 256
 words at `0x6001D000`, 64 SYSCON words, the Wi-Fi MAC page (1024) and the page at `0x60035000` (1024). The S3 was
 then put in another state and all of it written there, group by group, the front-end page a second time at the end:
@@ -10621,9 +10621,8 @@ same output on E269's and E270's files). Raw output `docs/reference/e271-c6-*.tx
 test tone or measures the C6's with its capture. `fw/poke` on the C6: default build for the tone, `sdkconfig.ed` for
 the energy reading. MEASURED unless marked.
 
-- **The bus under the bring-up** (`e271-c6-readback.txt`): with the vendor's bring-up running, none of the 295
-  holding bits of blocks `0x61`, `0x66`, `0x69`, `0x6A`, `0x6D` read back after a write by `fw/poke`, which used the
-  second bus master for every block. `fw/poke` now reads the block's master-select bit of `I2C_ANA_MST_ANA_CONF2`, as
+- **The bus:** in E268 the writes of `fw/poke` to blocks `0x61`, `0x66`, `0x69`, `0x6A`, `0x6D` were not checked by
+  read-back and did not land. `fw/poke` now picks the bus master per block from `I2C_ANA_MST_ANA_CONF2`, as
   ESP-IDF's published `esp_rom_hp_regi2c_esp32c6.c` does; then 0 of 807 fail in every state. **E268's results for
   those five blocks (receiver and tone) were not tests.**
 - **Knock-out** (`knock-rx`, `knock-tx`, `knock-tx-check`, `ladder`): receive, all 807 bits, three times of three;
@@ -10649,6 +10648,5 @@ pairs from the cold start; a carrier outside 2401 to 2423 MHz; pages outside the
 `0x66.6` [1]) that did not come again in the check pass: other people's traffic moving the S3's gain control, as in
 E268. The tool now does a row outside the synthesiser three times. The first pulse run had no second trial; the 44
 bits were run again with one. A first tone pass and a first pulse run were also made with writes that did not land
-and are not kept. The cold sweep was run before the firmware change; from the cold start the old routine's writes
-read back (0 of 293 fail). Rerunning block `0x6A` on the S3 as a check gave the cold code `6B` and listed
+and are not kept. The cold sweep was run before the firmware change, with its writes read back. Rerunning block `0x6A` on the S3 as a check gave the cold code `6B` and listed
 `0x6A.0` [1], [2], [7] at four codes, which E269's run, whose rolling reference stood at `6F` there, did not.

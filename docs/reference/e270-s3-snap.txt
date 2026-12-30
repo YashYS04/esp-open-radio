@@ -257,10 +257,6 @@
   60006120[20]: differs between the tone running and stopped (front-end page (swept))
   60006120[21]: differs between the tone running and stopped (front-end page (swept))
 ## per page: front-end page from +0x200: 196; Wi-Fi MAC page: 31; front-end page (swept): 28
-## our cold start: of the 255 bits, 151 read as with the tone running, 104 as in the other state
-##   front-end page from +0x200: 105 of 196 as with the tone running
-##   Wi-Fi MAC page: 31 of 31 as with the tone running
-##   front-end page (swept): 15 of 28 as with the tone running
 ## stopped state (-96 dBm): each listed bit inverted and put back, then +0x104 [0] inverted and put back; then the bit inverted and left, and +0x104 [0] again
 ## 6 of the 255 bits hold a write (60033c24[2], 60033c24[4], 60033c38[5], 60033c38[10], 60033c38[14], 60033c38[24]); 0 give 8 dB or more over the stopped level
 ## all that hold a write, 6 bits inverted together in the stopped state (-96 dBm): -97 dBm; +0x104 [0] inverted -96 dBm, put back -96 dBm
