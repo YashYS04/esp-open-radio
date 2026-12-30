@@ -4,37 +4,45 @@
 """Blind Wi-Fi conformance: run station/softAP images on the `sim` simulator, stimulate them only from outside, one row per requirement.
 
 The images are black boxes. Stimulus: a Python Wireless.ScriptedWiFiPeer access point on the scenario's Wi-Fi medium
-(public peer API: on_assoc/on_frame/on_handshake_done, ctx.deauth) and medium impairment. Verdicts come only from the
-medium's pcap (what was on air), never from the firmware's console or state. Requirements: docs/chips/esp32{c3,s3}-wifi-
-requirements.md, each row citing IEEE 802.11-2020. A model run, NOT evidence about silicon.
+(public peer API: on_assoc, ctx.deauth, ctx.send_frame, ctx.respond_to_probes) and medium impairment. Verdicts come only from the
+medium's pcap (what was on air), never from the firmware's console or state. Requirements: docs/chips/esp32c3-wifi-
+requirements.md (the same rows on every chip), each row citing IEEE 802.11-2020. A model run, NOT evidence about silicon.
 
-usage: conformance_wifi.py --chip esp32c3|esp32s3 [--control DIR] [--out DIR] DIR
-  DIR (and --control DIR) hold station/ station_open/ softap/ scan/, one .elf each (tools/wifi_reference_images.sh layout)
+usage: conformance_wifi.py --chip esp32c3|esp32s3|esp32c6 [--control DIR] [--out DIR] DIR
+  DIR (and --control DIR) hold station/ station_open/ softap/ scan/, one .elf each, or a merged flash .bin for the C6
+  (tools/wifi_reference_images.sh for Espressif's driver, tools/openwifi_images.sh for ours)
   Verdicts: pass, FAIL, control-fails (the stock control fails it too), not-reached (never seen on air, or the sim cannot
   show it yet; the note says which). Exit 0 always: tools/sim_split.py is the gate. SIM picks the `sim` command.
 """
-import argparse, collections, hashlib, hmac, os, pathlib, struct, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures, hashlib, hmac, os, pathlib, struct, subprocess, sys, tempfile
 
-MCU = {"esp32c3": "ESP32-C3", "esp32s3": "ESP32-S3"}
+MCU = {"esp32c3": "ESP32-C3", "esp32s3": "ESP32-S3", "esp32c6": "ESP32-C6"}
 SSID, PASS, AP_SSID = "openradio", "openradio-pass", "openradio-ap"
 DUT = bytes.fromhex("aabbcc000001")  # set as the DUT's eFuse MAC
 BCAST = b"\xff" * 6
+OTHER, GW = bytes.fromhex("aabbcc0000fe"), bytes.fromhex("020000000ab2")  # a station that does not exist; the source of our raw frames
 TU = 1024
-NO_ACK = "not on the medium pcap: no ACK/control frames are logged (sim gap W1)"
-NO_STA = "no Python station peer exists (sim gap W2)"
-NO_PASSIVE = "the scripted AP always answers probe requests; no knob to stay silent (sim gap W3)"
+BSSID = bytes.fromhex("525400123502")  # the scripted AP: the simulator fixes it
+NO_COPIES = "the capture leaves out frames the medium lost, so copies cannot be counted"
+STA = bytes.fromhex("525400123503")  # the scripted station: the simulator's default
 
 # id: (802.11-2020 clause, requirement, scenario)
 REQS = {
     "TX-1": ("9.2.3, 9.2.4.1", "every DUT frame: protocol version 0, no reserved type/subtype, header complete", "open"),
     "TX-2": ("9.2.4.3, 9.3.3.1", "DUT A2 (TA/SA) is its individual MAC; management frames to the AP have A1 = A3 = BSSID", "open"),
     "RX-1": ("11.3.5.2, 9.3.3.12", "DUT acts on received frames: Association Request within 1 s after the AP's successful Authentication response", "open"),
-    "ACK-1": ("10.3.2.9, 10.3.7", "DUT sends Ack to each individually addressed frame, SIFS 10 us +/- 0.9 us after it", NO_ACK),
-    "ACK-2": ("9.2.4.1.4, 10.3.4.4", "under 20% loss: a DUT retransmission repeats SN with Retry = 1; a new MSDU never has Retry = 1", "loss"),
-    "ACK-3": ("10.3.4.4, C.3", "no DUT MPDU is sent more than dot11ShortRetryLimit (7) times", "loss"),
+    "ACK-1": ("10.3.2.9, 10.3.7", "DUT sends Ack to each individually addressed frame, SIFS 10 us +/- 0.9 us after it", "ping"),
+    "ACK-2": ("9.2.4.1.4, 10.3.4.4", "a DUT retransmission repeats SN with Retry = 1; a new MSDU never has Retry = 1", NO_COPIES),
+    "ACK-3": ("10.3.4.4, C.3", "no DUT MPDU is sent more than dot11ShortRetryLimit (7) times", NO_COPIES),
+    "ACK-4": ("10.3.4.4", "under 30% loss: a DUT frame that gets no Ack is sent again with Retry = 1, so no sequence number goes missing", "loss"),
+    "ACK-5": ("10.3.2.9", "a frame addressed to another station gets no Ack and no answer from the DUT", "ping"),
+    "RX-2": ("5.2.3, RFC 792", "received Data reaches the host: every ICMP echo request is answered with the same data", "ping"),
+    "RX-3": ("10.3.2.14.3", "a repeated frame (same SN, Retry 1) is acknowledged but delivered once: one echo reply", "ping"),
+    "RX-4": ("9.2.4.7.1, RFC 894", "a full-size packet: a 1500-byte ICMP echo request is answered with 1500 bytes", "big"),
+    "RX-5": ("9.2, 9.4.2.1", "malformed and reserved frames do not stop the DUT: it stays associated and answers the next echo request", "malformed"),
     "SCAN-1": ("9.3.3.10, 11.1.4.3.2", "Probe Request: DA = BSSID field = broadcast (or the target BSSID), SSID element first, Supported Rates present", "scan"),
     "SCAN-2": ("11.1.4.3.2", "scan app sends at least one wildcard-SSID (length 0) Probe Request", "scan"),
-    "SCAN-3": ("11.1.4.2", "passive scan: DUT learns the BSS from Beacons alone, no Probe Request", NO_PASSIVE),
+    "SCAN-3": ("11.1.4.2", "AP that never answers a Probe Request: the DUT learns the BSS from its Beacons and associates", "silent"),
     "SCAN-4": ("11.1.4.3.2, 9.3.3.10", "station sends its directed Probe Request with SSID element = the configured SSID", "open"),
     "AUTH-1": ("12.3.3.2, 9.3.3.12", "Authentication: algorithm 0 (Open System), sequence 1, status 0, to the BSSID", "open"),
     "ASSOC-1": ("11.3.5.2, 9.3.3.6", "Association Request after successful auth: SSID element = AP SSID, Supported Rates present, A1 = A3 = BSSID", "open"),
@@ -48,31 +56,102 @@ REQS = {
     "HS-2": ("12.7.1.3, 12.7.2, J.4", "message 2 MIC = HMAC-SHA1-128 under KCK from PSK(passphrase, SSID) and the nonces", "wpa2"),
     "HS-3": ("12.7.6.5", "message 4 after message 3: MIC 1, Secure 1, replay counter = msg 3, MIC valid", "wpa2"),
     "HS-4": ("12.7.6.3, 12.7.6.4", "wrong passphrase: no message 4 and no protected Data from the DUT", "wrongpw"),
+    "SEC-1": ("12.6.3", "a station set up for WPA2 does not authenticate or associate to an open AP of the same name", "downgrade"),
     "CCMP-1": ("12.5.3.2", "after message 4 every DUT Data frame with a body is Protected, CCMP header ExtIV 1, KeyID 0, reserved 0", "wpa2"),
     "CCMP-2": ("12.5.3.4.4, 12.5.3.3.3", "DUT unicast CCMP PN strictly increases", "wpa2"),
     "AP-1": ("11.1.3.1, 9.4.1.3", "softAP Beacons every Beacon Interval: each gap BI x 1024 us +/- 2 ms (none missed)", "softap"),
     "AP-2": ("9.3.3.2, 9.4.1.4, 9.4.2.2-4, 9.4.2.24", "softAP Beacon: SSID, Supported Rates, DS Parameter channel 1, ESS 1, IBSS 0, Privacy 1, RSNE pairwise CCMP, AKM PSK (2) or SAE (8)", "softap"),
     "AP-6": ("9.4.1.10, 11.1.3.1, 11.1.3.10", "softAP Beacon Timestamp is its TSF: strictly increasing and advancing with air time within 100 ppm + 32 us", "softap"),
-    "AP-3": ("11.1.4.3.4, 9.3.3.11", "softAP answers a Probe Request with a Probe Response", NO_STA),
-    "AP-4": ("11.3.5.3, 9.3.3.7", "softAP accepts a station: Authentication seq 2 status 0, Association Response status 0, AID 1..2007", NO_STA),
-    "AP-5": ("12.7.6.2, 12.7.6.4", "softAP authenticator sends 4-way messages 1 and 3 with valid MIC", NO_STA),
+    "AP-3": ("11.1.4.3.4, 9.3.3.11", "softAP answers a Probe Request with a Probe Response within 100 ms", "join"),
+    "AP-4": ("11.3.5.3, 9.3.3.7", "softAP accepts a station: Authentication seq 2 status 0, Association Response status 0, AID 1..2007; and it goes on sending Beacons, with no restart, for 2 s", "join"),
+    "AP-5": ("12.7.6.2, 12.7.6.4", "softAP authenticator: message 1 with a nonzero nonce and no MIC, message 3 with the same nonce and a valid MIC", "join"),
 }
 
 # scenario: (image, peer security, peer passphrase, peer script body, impairment, virtual seconds)
 PEER_ACCEPT = "    def on_assoc(self, sta):\n        return True\n"
+# Scans, joins and does the 4-way handshake by itself. It may join on a Beacon before the DUT ever hears it probe, so it also probes three times later.
+PEER_STATION = '''        self.sn = 0x800
+        ctx.schedule_oneshot(3_000_000)
+    ROLE = "station"
+    def on_timer(self):
+        self.sn += 1
+        self.ctx.send_frame(b"\\x40\\0\\0\\0" + b"\\xff" * 6 + STA + b"\\xff" * 6 + struct.pack("<H", (self.sn & 0xFFF) << 4) + b"\\0\\0\\1\\4\\x82\\x84\\x8b\\x96")
+        if self.sn < 0x803: self.ctx.schedule_oneshot(200_000)
+'''
 PEER_REJECT = "    def on_assoc(self, sta):\n        return False\n"
 PEER_DEAUTH = ("    def on_assoc(self, sta):\n        if not self.done:\n            self.done = True\n"
                "            self.ctx.schedule_oneshot(2_000_000)\n        return True\n"
                "    def on_timer(self):\n        self.ctx.deauth(3)\n")
+# Raw frames from the AP to the DUT, 2.5 s after association, when it has its address. The echo identifier says which row a request is for.
+PEER_RAW = '''    def on_assoc(self, sta):
+        if not self.done:
+            self.done = True
+            self.ctx.schedule_oneshot(2_500_000)
+        return True
+    def data(self, body, a1=DUT, retry=0):
+        if not retry: self.sn += 1
+        return bytes([8, 2 | retry << 3, 0, 0]) + a1 + AP + GW + struct.pack("<H", (self.sn & 0xFFF) << 4) + body
+    def on_timer(self):
+        if self.queue is None: self.queue = list(self.frames())
+        if self.queue:
+            self.ctx.send_frame(self.queue.pop(0))
+            self.ctx.schedule_oneshot(50_000)
+'''
+PEER_PING = PEER_RAW + '''    def frames(self):
+        for n in range(10): yield self.data(echo(1, n, 56))
+        for n in range(3):
+            yield self.data(echo(2, n, 56))
+            yield self.data(echo(2, n, 56), retry=1)
+        for n in range(3): yield self.data(echo(3, n, 56), a1=OTHER)
+'''
+PEER_BIG = PEER_RAW + '''    def frames(self):
+        for n in range(5): yield self.data(echo(4, n, 1472))
+'''
+PEER_BAD = PEER_RAW + '''    def frames(self):
+        mg = lambda st, body: bytes([st, 0, 0, 0]) + DUT + AP + AP + struct.pack("<H", (self.sn & 0xFFF) << 4) + body
+        llc = b"\\xaa\\xaa\\3\\0\\0\\0"
+        yield mg(0x80, b"\\0" * 5)                                             # Beacon cut inside its Timestamp
+        yield mg(0x80, b"\\0" * 8 + b"\\x64\\0\\1\\0" + b"\\0\\xffopen")           # SSID element longer than the frame
+        yield mg(0x80, b"\\0" * 8 + b"\\x64\\0\\1\\0" + b"\\0\\x40" + b"A" * 64)    # SSID of 64 octets (the most is 32)
+        yield mg(0x10, b"\\1")                                                 # Association Response of one octet
+        yield mg(0x70, b"\\0" * 8) ; yield mg(0xF0, b"\\0" * 8)                 # reserved management subtypes
+        yield bytes([0x0C, 0, 0, 0]) + DUT + AP + AP + b"\\0" * 10             # reserved frame type
+        yield self.data(b"") ; yield self.data(b"\\xaa") ; yield self.data(llc)   # no body, one octet, no EtherType
+        yield self.data(llc + b"\\x88\\x8e\\2\\3\\xff\\xff\\2")                 # EAPOL-Key that claims 65535 octets
+        yield self.data(llc + b"\\x08\\0" + b"\\x4f\\0\\xff\\xff" + b"\\0" * 16)   # IPv4 longer than the frame
+        yield self.data(b"\\xff" * 300)
+        for n in range(3): yield self.data(echo(5, n, 56))
+'''
+PEER_HEAD = f'''import struct
+DUT, AP, OTHER, GW, STA = {DUT!r}, {BSSID!r}, {OTHER!r}, {GW!r}, {STA!r}
+def csum(b):
+    s = sum(struct.unpack(f">{{len(b) // 2}}H", b))
+    while s >> 16: s = (s & 0xFFFF) + (s >> 16)
+    return s ^ 0xFFFF
+def echo(ident, n, size):  # LLC/SNAP, IPv4 10.0.2.2 -> 10.0.2.15, ICMP echo request
+    ic = struct.pack(">BBHHH", 8, 0, 0, ident, n) + bytes(i & 255 for i in range(size))
+    ic = ic[:2] + struct.pack(">H", csum(ic)) + ic[4:]
+    ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(ic), n, 0x4000, 64, 1, 0, bytes([10, 0, 2, 2]), bytes([10, 0, 2, 15]))
+    return b"\\xaa\\xaa\\3\\0\\0\\0\\x08\\0" + ip[:10] + struct.pack(">H", csum(ip)) + ip[12:] + ic
+class Peer:
+    def __init__(self, ctx):
+        self.ctx, self.done, self.queue, self.sn = ctx, False, None, 0x800
+'''
 SCEN = {
     "open":    ("station_open", "open", "", PEER_ACCEPT, "", 8),
     "reject":  ("station_open", "open", "", PEER_REJECT, "", 6),
     "deauth":  ("station_open", "open", "", PEER_DEAUTH, "", 10),
-    "loss":    ("station_open", "open", "", PEER_ACCEPT, "    impairment: {rules: [{kind: loss, probability: 0.2}]}\n", 8),
+    "loss":    ("station_open", None, "", "", "    impairment: {rules: [{kind: loss, probability: 0.3}]}\n", 8),  # the simulator's own AP: loss does not reach a scripted one
     "wpa2":    ("station", "wpa2", PASS, PEER_ACCEPT, "", 8),
     "wrongpw": ("station", "wpa2", "not-the-passphrase", PEER_ACCEPT, "", 8),
+    "ping":    ("station_open", "open", "", PEER_PING, "", 6),
+    "big":     ("station_open", "open", "", PEER_BIG, "", 6),
+    "malformed": ("station_open", "open", "", PEER_BAD, "", 6),
+    "silent":  ("station_open", "open", "", "        ctx.respond_to_probes(False)\n" + PEER_ACCEPT, "", 8),
+    "downgrade": ("station", "open", "", PEER_ACCEPT, "", 6),
     "scan":    ("scan", "open", "", PEER_ACCEPT, "", 6),
     "softap":  ("softap", "open", "", PEER_ACCEPT, "", 4),  # the peer is only a bystander AP: a medium needs two radios
+    "join":    ("softap", "wpa2", PASS, PEER_STATION, "", 5),
 }
 
 
@@ -148,20 +227,30 @@ def ipv4_ok(ip):
     return s == 0xFFFF
 
 
+def icmp(f):
+    """(type, identifier, sequence, data) of an unprotected ICMP echo in a Data frame, else None."""
+    p = f.body
+    if not f.data or f.prot or p[:8] != b"\xaa\xaa\x03\0\0\0\x08\0" or len(p) < 36 or p[17] != 1: return None
+    p = p[8:8 + struct.unpack(">H", p[10:12])[0]]
+    return (p[20], *struct.unpack(">HH", p[24:28]), p[28:])
+
+
 def run(chip, image_dir, out, name):
     img, sec, pw, body, imp, secs = SCEN[name]
-    elfs = sorted((image_dir / img).glob("*.elf"))
-    if not elfs:
+    files = sorted((image_dir / img).glob("*.elf")) or sorted((image_dir / img).glob("*.bin"))
+    if not files:
         return None, f"no image in {image_dir / img}"
     d = out / name
     d.mkdir(parents=True, exist_ok=True)
-    (d / "peer.py").write_text("class Peer:\n    def __init__(self, ctx):\n        self.ctx, self.done = ctx, False\n" + body)
+    (d / "peer.py").write_text(PEER_HEAD + body)
     (d / "peer.board").write_text("peer: Wireless.ScriptedWiFiPeer @ sysbus 0x22000000\n    file: \"peer.py\"\n"
-                                  f"    Ssid: \"{'bystander' if name == 'softap' else SSID}\"\n    Security: \"{sec}\"\n    Channel: 1\n"
+                                  f"    Ssid: \"{ {'softap': 'bystander', 'join': AP_SSID}.get(name, SSID)}\"\n    Security: \"{sec}\"\n    Channel: 1\n"
                                   + (f"    Passphrase: \"{pw}\"\n" if pw else ""))
     conn, ovl = "[dut.wifi, dut.peer]", ", overlay: peer.board"
+    if sec is None:
+        conn, ovl = f"[dut.wifi]\n    gateway: {{}}\n    ap: {{ssid: {SSID}, security: open}}", ""
     (d / "scenario.yaml").write_text(
-        f"seed: 1\nmachines:\n  dut: {{mcu: {MCU[chip]}, elf: {elfs[0]}, mac: \"{DUT.hex(':')}\"{ovl}}}\n"
+        f"seed: 1\nmachines:\n  dut: {{mcu: {MCU[chip]}, {"flash" if files[0].suffix == ".bin" else "elf"}: {files[0]}, mac: \"{DUT.hex(':')}\"{ovl}}}\n"
         f"media:\n  - type: wifi\n    channel: 1\n    pcap: air.pcap\n    connect: {conn}\n{imp}")
     (d / "air.pcap").unlink(missing_ok=True)
     with open(d / "sim.log", "w") as log:
@@ -192,17 +281,38 @@ def check(rid, fr):
         if not ar: return "not-reached", "AP never sent a successful Authentication"
         q = [f.t for f in dut if f.mgmt(0) and f.t > ar[0]]
         return ("pass", f"{q[0] - ar[0]} us") if q and q[0] - ar[0] <= 1_000_000 else ("FAIL", "no Association Request within 1 s")
-    if rid in ("ACK-2", "ACK-3"):
-        seen = collections.defaultdict(list)
-        for f in dut:
-            if f.sn is not None and f.a1 != BCAST: seen[(f.type, f.tid, f.sn, f.a1)].append(f)
-        reps = [v for v in seen.values() if len(v) > 1]
-        if not reps: return "not-reached", "no DUT retransmission on air under medium loss (sim gap W4)"
-        if rid == "ACK-2":
-            bad = [v for v in reps if any(not f.retry for f in v[1:])] + [v for v in seen.values() if v[0].retry and len(v) == 1 and False]
-            return ("FAIL", f"{len(bad)} retransmissions without Retry") if bad else ("pass", f"{len(reps)} retransmitted MPDUs, Retry set")
-        worst = max(len(v) for v in reps)
-        return ("FAIL", f"{worst} transmissions of one MPDU") if worst > 8 else ("pass", f"max {worst} transmissions")
+    if rid == "ACK-4":
+        # Data may share its counter with the DUT's other frames or have its own: only numbers no DUT frame used are missing.
+        sn, used = [f.sn for f in data_ap], {f.sn for f in dut}
+        lost = sum(n not in used for n in range(min(sn), max(sn))) if sn else 0
+        again = sum(f.retry for f in to_ap)
+        if not sn: return "FAIL", "no Data: the DUT did not get through"
+        if not lost and not again: return "not-reached", "the medium lost no DUT frame"
+        return ("FAIL", f"{lost} frames lost for good, {again} sent again") if lost else ("pass", f"{again} sent again, none missing")
+    if rid == "ACK-1":
+        want = [f for f in ap if f.type != 1 and f.a1 == DUT]
+        if not want: return "not-reached", "no frame to the DUT"
+        acks = [f.t for f in fr if f.type == 1 and f.sub == 13 and f.b[4:10] == bssid]
+        bad = [f for f in want if not any(9.1 <= t - f.t <= 10.9 for t in acks)]
+        return ("FAIL", f"{len(bad)} of {len(want)} without an Ack 10 us later") if bad else ("pass", f"{len(want)} of {len(want)} acknowledged")
+    if rid in ("RX-2", "RX-3", "RX-4", "RX-5", "ACK-5"):
+        ident, size, n = {"RX-2": (1, 56, 10), "RX-3": (2, 56, 3), "ACK-5": (3, 56, 3), "RX-4": (4, 1472, 5), "RX-5": (5, 56, 3)}[rid]
+        asked = [f for f in ap if (e := icmp(f)) and e[:2] == (8, ident)]
+        if not asked: return "not-reached", "the AP sent no echo request: no association"
+        got = collections.Counter(e[2] for f in dut if not f.retry and (e := icmp(f)) and e[:2] == (0, ident) and e[3] == bytes(i & 255 for i in range(size)))
+        if rid == "ACK-5":
+            acked = [f for f in asked if any(g.type == 1 and g.sub == 13 and 0 < g.t - f.t < 50 for g in fr)]
+            return ("FAIL", f"{len(acked)} acknowledged, {len(got)} answered") if acked or got else ("pass", f"{len(asked)} ignored")
+        if rid == "RX-5" and any(f.mgmt(11) and f.t > asked[0].t - 1_000_000 for f in dut): return "FAIL", "the DUT left the network"
+        ok = sorted(got) == list(range(n)) and set(got.values()) == {1}
+        return ("pass" if ok else "FAIL"), f"{sum(got.values())} replies to {n} echo requests"
+    if rid == "SCAN-3":
+        if any(f.mgmt(5) for f in ap): return "not-reached", "the AP answered a Probe Request"
+        return ("pass", "associated") if ok_assoc else ("FAIL", "never associated")
+    if rid == "SEC-1":
+        if not any(f.mgmt(4) for f in dut): return "not-reached", "the DUT never scanned"
+        bad = [f for f in to_ap if f.mgmt(11) or f.mgmt(0) or f.data]
+        return ("FAIL", f"{len(bad)} frames to join the open AP") if bad else ("pass", "stayed away")
     if rid in ("SCAN-1", "SCAN-2", "SCAN-4"):
         pr = [f for f in dut if f.mgmt(4)]
         if not pr: return "not-reached", "no Probe Request"
@@ -295,6 +405,43 @@ def check(rid, fr):
         pn = [struct.unpack("<Q", f.body[0:2] + f.body[4:8] + b"\0\0")[0] for f in after if f.prot and f.a1 == bssid and not f.retry]
         bad = sum(b <= a for a, b in zip(pn, pn[1:]))
         return ("FAIL", f"{bad} PN steps not increasing") if bad else ("pass", f"{len(pn)} PNs increasing")
+    if rid in ("AP-3", "AP-4", "AP-5"):
+        sta = [f for f in fr if f.a2 == STA and f.type != 1]
+        apb = next((f.a2 for f in fr if f.mgmt(8) and elements(f.body[12:])[:1] == [(0, AP_SSID.encode())]), None)
+        to_sta = [f for f in fr if f.a1 == STA and f.a2 == apb and f.type != 1]
+        if not apb: return "not-reached", "no Beacon from the DUT"
+        if rid == "AP-3":
+            ask = [f for f in sta if f.mgmt(4) and f.t > 2_500_000]
+            if not ask: return "not-reached", "the station sent no Probe Request"
+            ok = [f for f in to_sta if f.mgmt(5) and elements(f.body[12:])[:1] == [(0, AP_SSID.encode())] and f.a3 == apb
+                  and any(0 < f.t - q.t < 100_000 for q in ask)]
+            return ("pass", f"{len(ok)} answers to {len(ask)}") if ok else ("FAIL", f"{len(ask)} Probe Requests, no answer")
+        if rid == "AP-4":
+            if not any(f.mgmt(11) for f in sta): return "not-reached", "the station did not authenticate"
+            au = [f for f in to_sta if f.mgmt(11) and f.body[:6] == b"\0\0\2\0\0\0"]
+            if not au: return "FAIL", "no successful Authentication response"
+            if not any(f.mgmt(0) for f in sta): return "not-reached", "the station did not ask to associate"
+            rs = [struct.unpack("<HHH", f.body[:6]) for f in to_sta if f.mgmt(1)]
+            if not rs: return "FAIL", "no Association Response"
+            ok = rs[0][1] == 0 and rs[0][2] & 0xC000 == 0xC000 and 1 <= rs[0][2] & 0x3FFF <= 2007
+            if ok:
+                t0 = next(f.t for f in to_sta if f.mgmt(1))
+                bc = [(f.t, struct.unpack("<Q", f.body[:8])[0]) for f in fr if f.mgmt(8) and f.a2 == apb]
+                gap = max((b[0] - a[0] for a, b in zip(bc, bc[1:])), default=0)
+                if not bc or bc[-1][0] - t0 < 2_000_000 or gap > 500_000 or any(b[1] < a[1] for a, b in zip(bc, bc[1:])):
+                    return "FAIL", "the DUT stopped or restarted after the station joined"
+            return ("pass" if ok else "FAIL"), f"status {rs[0][1]}, AID {rs[0][2] & 0x3FFF}"
+        ks = [(f, k) for f in fr if (k := eapol_key(f)) and STA in (f.a1, f.a2)]
+        m1 = [k for f, k in ks if f.a1 == STA and k[0] & 0x13CF == 0x008A]
+        m2 = [k for f, k in ks if f.a2 == STA and k[0] & 0x13CF == 0x010A]
+        m3 = [k for f, k in ks if f.a1 == STA and k[0] & 0x13CF == 0x13CA]
+        if not any(f.mgmt(1) for f in to_sta): return "not-reached", "the station is not associated"
+        if not m1 or not any(m1[0][2]): return "FAIL", "no message 1 with a nonce"
+        if not m2: return "not-reached", "the station sent no message 2"
+        if not m3: return "FAIL", "no message 3 after message 2"
+        kk = kck(PASS, AP_SSID, apb, STA, m3[0][2], m2[-1][2])
+        ok = m3[0][2] == m1[0][2] and mic_ok(kk, m3[0][5])
+        return ("pass", "MIC verified") if ok else ("FAIL", "nonce or MIC of message 3")
     if rid in ("AP-1", "AP-2", "AP-6"):
         bc = [f for f in fr if f.mgmt(8) and elements(f.body[12:])[:1] == [(0, AP_SSID.encode())]]  # an AP MAC need not be the eFuse MAC
         if len(bc) < 3: return "not-reached", f"{len(bc)} Beacons from DUT"
@@ -319,13 +466,14 @@ def check(rid, fr):
 
 
 def evaluate(chip, image_dir, out):
-    res, cache = {}, {}
+    need = {sc for _, _, sc in REQS.values() if sc in SCEN}
+    with concurrent.futures.ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as ex:
+        cache = dict(zip(need, ex.map(lambda sc: run(chip, image_dir, out, sc), need)))
+    res = {}
     for rid, (_, _, sc) in REQS.items():
         if sc not in SCEN:
             res[rid] = ("not-reached", sc)
             continue
-        if sc not in cache:
-            cache[sc] = run(chip, image_dir, out, sc)
         fr, err = cache[sc]
         res[rid] = ("not-reached", err) if fr is None else (("not-reached", f"empty pcap ({sc})") if not fr else check(rid, fr))
     return res

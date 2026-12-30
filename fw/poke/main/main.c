@@ -422,7 +422,7 @@ static void run(char *line)
         esp_err_t e = nvs_flash_init();
         if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); e = nvs_flash_init(); }
         printf("P calling nvs=%d\n", e); fflush(stdout); esp_phy_enable(strchr(line, 'b') ? PHY_MODEM_BT : PHY_MODEM_WIFI); printf("P returned\n"); break; }
-#if SOC_BT_SUPPORTED
+#if SOC_BT_SUPPORTED && !CONFIG_IDF_TARGET_ESP32   /* the original ESP32's ESP-IDF has no esp_btbb_enable body to link */
     case 'e': esp_btbb_enable(); printf("E returned\n"); break;   /* the second call of ESP-IDF's bt.c after esp_phy_enable(PHY_MODEM_BT) */
 #endif
 #if CONFIG_ESP_PHY_ENABLE_CERT_TEST

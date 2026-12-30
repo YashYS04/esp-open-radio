@@ -362,6 +362,76 @@ jobs:
             ble-checks-${{ matrix.chip }}/
             wifi-conformance-${{ matrix.chip }}/
 
+  # Our own Wi-Fi station (fw/openwifi) against 802.11. The images need no secret, so forks build them too; for a fork,
+  # fork-wifi.yml then runs main's tests on them.
+  openwifi-images:
+    name: Wi-Fi station images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-openwifi-${{ hashFiles('fw/openwifi/**', 'tools/openwifi_images.sh') }}
+          restore-keys: ccache-openwifi-
+
+      - name: Build
+        run: |
+          mkdir -p build
+          docker run --rm -e IDF_CCACHE_ENABLE=1 -e CCACHE_DIR=/project/.ccache -e CCACHE_MAXSIZE=200M \
+            -v "$PWD:/project" -w /project espressif/idf:v5.4.4 tools/openwifi_images.sh build/openwifi esp32c6
+          mkdir pack && cp docs/simulator.md pack/   # the table this change is judged by
+          for i in station station_open scan softap; do cp build/openwifi/esp32c6/$i/openwifi.bin pack/$i.bin; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openwifi-images
+          path: pack/
+          retention-days: 3
+
+  openwifi:
+    name: Wi-Fi station in the simulator
+    needs: openwifi-images
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: openwifi-images
+          path: pack
+
+      - name: Install the simulator
+        env:
+          SIM_EMAIL: ${{ secrets.SIM_EMAIL }}
+          SIM_API_KEY: ${{ secrets.SIM_API_KEY }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libpython3.12
+          curl -fsSL https://simantic.com/install | sh -s -- --no-login
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          umask 077
+          printf 'EMAIL=%s\nAPI_KEY=%s\n' "$SIM_EMAIL" "$SIM_API_KEY" > "$HOME/.sim_id"
+          "$HOME/.local/bin/sim" user > /dev/null || { echo "simulator login failed: check the SIM_EMAIL and SIM_API_KEY secrets"; exit 1; }
+
+      - name: Wi-Fi conformance of our station
+        run: |
+          set -o pipefail
+          for i in station station_open scan softap; do install -D pack/$i.bin images/$i/openwifi.bin; done
+          tools/conformance_wifi.py --chip esp32c6 --out openwifi-esp32c6 images | tee rows.txt
+          tools/sim_split.py openwifi-esp32c6 rows.txt
+
+      - name: Keep the captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwifi-esp32c6
+          path: openwifi-esp32c6/
+
   # Where the simulator differs from recorded silicon, per chip and per requirement (tools/silicon_vs_sim.py, rows in
   # docs/reference/silicon-verdicts/). Report only: no step or job here can fail the build.
   silicon-vs-sim:

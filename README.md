@@ -9,7 +9,7 @@ Written by [Ahnaf Shahriar](https://github.com/ShahriarAhnaf) at [Simantic](http
 
 ![On the ESP32-C3 and S3, blecore replaces libbtdm_app between the NimBLE host and the radio. Espressif’s libphy still handles RF calibration.](docs/assets/stack-comparison.svg)
 
-[Architecture diagrams](docs/visuals/) · [Eight-page overview (PDF)](docs/visuals/esp-open-radio.pdf)
+[Launch announcement](https://simantic.com/blog/esp-open-radio-esp32-c3) · [Architecture diagrams](docs/visuals/) · [Eight-page overview (PDF)](docs/visuals/esp-open-radio.pdf)
 
 ## Table for what works
 
