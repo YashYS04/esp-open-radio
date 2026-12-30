@@ -362,6 +362,188 @@ jobs:
             ble-checks-${{ matrix.chip }}/
             wifi-conformance-${{ matrix.chip }}/
 
+  # Our controller on the ESP32-C5 and C6 (components/blecore/gen2.c). What does not work yet is listed in docs/simulator.md.
+  gen2-images:  # needs no secret, so forks get at least the build
+    name: Bluetooth images (${{ matrix.chip }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {chip: esp32c6, idf: v5.4.4}
+          - {chip: esp32c5, idf: v6.1.1}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-gen2-${{ matrix.chip }}-${{ hashFiles('components/**', 'examples/nimble-peripheral/**', 'tools/gen2_images.sh') }}
+          restore-keys: ccache-gen2-${{ matrix.chip }}-
+
+      - name: Build
+        run: |
+          mkdir -p build
+          docker run --rm -e IDF_CCACHE_ENABLE=1 -e CCACHE_DIR=/project/.ccache -e CCACHE_MAXSIZE=200M \
+            -v "$PWD:/project" -w /project espressif/idf:${{ matrix.idf }} tools/gen2_images.sh build/gen2 ${{ matrix.chip }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gen2-images-${{ matrix.chip }}
+          path: build/gen2/${{ matrix.chip }}/*.bin
+          retention-days: 3
+
+  gen2:
+    name: Bluetooth ${{ matrix.key }} (${{ matrix.chip }})
+    needs: [images, gen2-images]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        chip: [esp32c6, esp32c5]
+        key: [conformance, faults]
+        include:
+          - {chip: esp32c6, mcu: ESP32-C6}
+          - {chip: esp32c5, mcu: ESP32-C5}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: gen2-images-${{ matrix.chip }}
+          path: gen2
+
+      - uses: actions/download-artifact@v4  # the stock central of the fault cases
+        with:
+          name: sim-images
+
+      - name: Install the simulator
+        env:
+          SIM_EMAIL: ${{ secrets.SIM_EMAIL }}
+          SIM_API_KEY: ${{ secrets.SIM_API_KEY }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libpython3.12
+          curl -fsSL https://simantic.com/install | sh -s -- --no-login
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          umask 077
+          printf 'EMAIL=%s\nAPI_KEY=%s\n' "$SIM_EMAIL" "$SIM_API_KEY" > "$HOME/.sim_id"
+          "$HOME/.local/bin/sim" user > /dev/null || { echo "simulator login failed: check the SIM_EMAIL and SIM_API_KEY secrets"; exit 1; }
+
+      # A mismatch is a simulator bug to file against the silicon capture it cites, and a line in docs/simulator.md.
+      # The tools exit 1 on any mismatch, listed or not, so sim_split.py decides.
+      - name: Silicon facts as simulator tests
+        run: |
+          tools/wifi_silicon_checks.py sim ${{ matrix.chip }} build/poke0/poke.elf wifi-checks-${{ matrix.chip }} \
+            --masks build/poke1/poke.elf | tee rows.txt || true
+          tools/sim_split.py wifi-checks-${{ matrix.chip }} rows.txt
+
+      # BLE core reset values from a C3 or S3 board (docs/ble-learned.md).
+      - name: BLE silicon facts as simulator tests
+        if: always()
+        run: |
+          tools/ble_silicon_checks.py sim ${{ matrix.chip }} build/poke0/poke.elf ble-checks-${{ matrix.chip }} | tee rows.txt || true
+          tools/sim_split.py ble-checks-${{ matrix.chip }} rows.txt
+
+      - name: Wi-Fi conformance
+        if: always()
+        run: |
+          set -o pipefail
+          tools/conformance_wifi.py --chip ${{ matrix.chip }} --out wifi-conformance-${{ matrix.chip }} build/wifi/${{ matrix.chip }} | tee rows.txt
+          tools/sim_split.py wifi-conformance-${{ matrix.chip }} rows.txt
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wifi-${{ matrix.chip }}
+          path: |
+            wifi-checks-${{ matrix.chip }}/
+            ble-checks-${{ matrix.chip }}/
+            wifi-conformance-${{ matrix.chip }}/
+
+  # Our own Wi-Fi station (fw/openwifi) against 802.11. The images need no secret, so forks build them too; for a fork,
+  # fork-wifi.yml then runs main's tests on them.
+  openwifi-images:
+    name: Wi-Fi station images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-openwifi-${{ hashFiles('fw/openwifi/**', 'tools/openwifi_images.sh') }}
+          restore-keys: ccache-openwifi-
+
+      - name: Build
+        run: |
+          mkdir -p build
+          docker run --rm -e IDF_CCACHE_ENABLE=1 -e CCACHE_DIR=/project/.ccache -e CCACHE_MAXSIZE=200M \
+            -v "$PWD:/project" -w /project espressif/idf:v5.4.4 tools/openwifi_images.sh build/openwifi esp32c6
+          mkdir pack && cp docs/simulator.md pack/   # the table this change is judged by
+          for i in station station_open scan softap; do cp build/openwifi/esp32c6/$i/openwifi.bin pack/$i.bin; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openwifi-images
+          path: pack/
+          retention-days: 3
+
+  openwifi:
+    name: Wi-Fi station in the simulator
+    needs: openwifi-images
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: openwifi-images
+          path: pack
+
+      - name: Install the simulator
+        env:
+          SIM_EMAIL: ${{ secrets.SIM_EMAIL }}
+          SIM_API_KEY: ${{ secrets.SIM_API_KEY }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libpython3.12
+          curl -fsSL https://simantic.com/install | sh -s -- --no-login
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          umask 077
+          printf 'EMAIL=%s\nAPI_KEY=%s\n' "$SIM_EMAIL" "$SIM_API_KEY" > "$HOME/.sim_id"
+          "$HOME/.local/bin/sim" user > /dev/null || { echo "simulator login failed: check the SIM_EMAIL and SIM_API_KEY secrets"; exit 1; }
+
+      - name: Bluetooth Core requirements
+        if: matrix.key == 'conformance'
+        run: |
+          set -o pipefail
+          tools/conformance_c5.py --chip ${{ matrix.chip }} --out report --control gen2/ctl.bin gen2/open.bin | tee rows.txt
+
+      - name: Fault cases
+        if: matrix.key == 'faults'
+        env: {SEEDS: "3", OUT: report, PERIPH_MCU: "${{ matrix.mcu }}"}
+        run: |
+          mkdir -p build && tar -C build -xzf sim-images.tgz
+          tools/sim_faults.py gen2/open.bin build/sim/cent/sim_central_exerciser.elf | tee rows.txt || true   # judged below
+
+      - name: Every row passes or is listed in docs/simulator.md
+        run: tools/sim_split.py ${{ matrix.key }}-${{ matrix.chip }} rows.txt
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gen2-${{ matrix.key }}-${{ matrix.chip }}
+          path: report/
+
   # Our own Wi-Fi station (fw/openwifi) against 802.11. The images need no secret, so forks build them too; for a fork,
   # fork-wifi.yml then runs main's tests on them.
   openwifi-images:

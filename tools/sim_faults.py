@@ -11,7 +11,8 @@ FIXING A KNOWN BUG: delete its line from KNOWN in the same change. Its symptom t
 only if no case and seed shows it any more.
 
 usage: sim_faults.py PERIPH_ELF CENT_ELF [case ...]        (tools/sim_images.sh builds both)
-  PERIPH_ELF  examples/nimble-peripheral for the ESP32-C3, or for the chip named in PERIPH_MCU (ESP32-S3: same BLE core)
+  PERIPH_ELF  examples/nimble-peripheral for the ESP32-C3, or for the chip named in PERIPH_MCU (ESP32-S3: same BLE core;
+              ESP32-C5 and C6: the merged flash image, open.bin of tools/gen2_images.sh)
   CENT_ELF    tools/sim_central_exerciser
   SIM    the `sim` command (default: `sim` on the PATH)     OUT  keep consoles here (default: a temp dir)
   SEEDS  runs of each case, each with a different simulator seed (default 1)
@@ -162,7 +163,7 @@ def main():
         extra, pp, cp, seed, window, checks = CASES[name]
         seed += 100 * k
         run = f"{name}.s{seed}"
-        m = "".join(f"  {n}: {{mcu: {mcu}, elf: {e}, overlay: {out}/{n}.board" + (f", clockPpm: {ppm}" if ppm else "") + "}\n"
+        m = "".join(f"  {n}: {{mcu: {mcu}, {'flash' if e.suffix == '.bin' else 'elf'}: {e}, overlay: {out}/{n}.board" + (f", clockPpm: {ppm}" if ppm else "") + "}\n"
                     for n, e, ppm, mcu in (("periph", periph, pp, pmcu), ("cent", cent, cp, "ESP32-C3")))
         (out / f"{run}.yaml").write_text(f"machines:\n{m}media:\n  - type: ble\n    connect: [periph.radio, cent.radio]\n{extra}seed: {seed}\n")
         con = out / f"{run}.console.txt"
