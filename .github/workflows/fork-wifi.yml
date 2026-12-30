@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Pull requests from forks get no secrets, so CI only builds their Wi-Fi station images. When that is done, this runs from
-# main: main's scripts, main's tests, and the pull request's two firmware images and its docs/simulator.md, as data.
+# main: main's scripts, main's tests, and the pull request's firmware images and its docs/simulator.md, as data.
 # Nothing from the fork is executed on the runner: the images run inside the simulator. Do not check out the fork here.
 name: Fork Wi-Fi
 
@@ -32,14 +32,14 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
-      - name: Take the two images and the table, nothing else
+      - name: Take the images and the table, nothing else
         env:
           FORK: ${{ runner.temp }}/fork
         run: |
-          for f in station.bin station_open.bin simulator.md; do
+          for f in station.bin station_open.bin scan.bin simulator.md; do
             [ -f "$FORK/$f" ] && [ ! -L "$FORK/$f" ] && [ "$(stat -c %s "$FORK/$f")" -le 2097152 ] || { echo "missing or odd: $f"; exit 1; }
           done
-          for i in station station_open; do install -D -m 644 "$FORK/$i.bin" images/$i/openwifi.bin; done
+          for i in station station_open scan; do install -D -m 644 "$FORK/$i.bin" images/$i/openwifi.bin; done
           install -m 644 "$FORK/simulator.md" docs/simulator.md
 
       - name: Install the simulator

@@ -19,7 +19,6 @@ CI builds this station and runs it in the simulator against 802.11 requirements 
 | Row | Missing today | Issue |
 |---|---|---|
 | `RX-3` | a repeated frame is delivered once | #175, good first issue |
-| `RX-4` | 1500-byte packets | #159 |
 | `ACK-4` | a frame that gets no acknowledgement is sent again | #151 |
 | `AP-*` | access point mode | #68, no issue yet |
 
@@ -34,6 +33,12 @@ tools/sim_split.py openwifi-esp32c6 rows.txt
 `build/wifi/dut/<scenario>/air.pcap` opens in Wireshark.
 
 **What a pass does not show.** The simulator acknowledges frames by itself, hears every channel and has no output power, so #151 (does the chip acknowledge), #152 (power, rate, channel) and the first join on a board (#153) still need a C6.
+
+**Packet size.** The simulator build carries 1500-byte packets. A board build still receives at most 920 bytes per frame and offers an MTU of 576, until #159 has measured what the chip accepts.
+
+## List the networks in range
+
+Build with `'-DOPENWIFI_SSID=""'`, or send the console command `j` alone. It prints one line per network and never joins: `NET 52:54:00:12:35:02 channel 1 open "openradio"`. It hears only the channel it was built for (#238).
 
 ## On two boards
 

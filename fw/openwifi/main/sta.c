@@ -64,15 +64,26 @@ static void from_ap(struct sta *s, const uint8_t *f, size_t len)
     }
 }
 
-/* Beacon or probe response of a network with our SSID and the security we want: 12 bytes of timestamp, interval, capability, then elements */
+static void found(struct sta *s, const uint8_t *f, const uint8_t *ssid, const uint8_t *rsne, int channel)
+{
+    for (int i = 0; i < s->found_n; i++) if (!memcmp(s->found[i], f + 16, 6)) return;
+    if (s->found_n == STA_FOUND_MAX) return;
+    memcpy(s->found[s->found_n++], f + 16, 6);
+    sta_found(ssid + 2, ssid[1], f + 16, channel, !(f[34] & 0x10) ? "open" : rsne && wpa_rsne_ok(rsne, rsne[1] + 2) ? "WPA2" : "other");
+}
+
+/* Beacon or probe response: 12 bytes of timestamp, interval, capability, then elements. Join a network with our SSID and the security we want. */
 static void scan(struct sta *s, const uint8_t *f, size_t len)
 {
-    const uint8_t *ssid = NULL, *rsne = NULL;
-    if (len < 36 || (f[34] & 0x11) != (s->secure ? 0x11 : 0x01)) return;     /* ESS, and Privacy as wanted */
+    const uint8_t *ssid = NULL, *rsne = NULL; int channel = 0;
+    if (len < 36 || !(f[34] & 1)) return;                                    /* ESS */
     for (size_t p = 36; p + 2 <= len && p + 2 + f[p + 1] <= len; p += 2 + f[p + 1]) {
         if (f[p] == 0 && !ssid) ssid = f + p;
         if (f[p] == 0x30 && !rsne) rsne = f + p;
+        if (f[p] == 3 && f[p + 1] == 1) channel = f[p + 2];                  /* DS Parameter Set, 9.4.2.4 */
     }
+    if (!s->ssid_len) { if (ssid && ssid[1] <= 32) found(s, f, ssid, rsne, channel); return; }
+    if (!(f[34] & 0x10) != !s->secure) return;                               /* Privacy as wanted */
     if (!ssid || ssid[1] != s->ssid_len || memcmp(ssid + 2, s->ssid, s->ssid_len)) return;
     if (s->secure) {
         if (!rsne || rsne[1] + 2u > sizeof s->wpa.ap_rsne || !wpa_rsne_ok(rsne, rsne[1] + 2)) return;
@@ -96,6 +107,7 @@ static void eapol(struct sta *s, const uint8_t *body, size_t len, bool sealed)
     uint8_t out[2 + EAPOL_MAX] = { 0x88, 0x8e };
     size_t n = wpa_eapol(&s->wpa, s->bssid, s->mac, body, len, out + 2);
     if (n) send_body(s, s->bssid, out, 2 + n, sealed);            /* as it was asked: an access point that repeats message 3 has no keys yet */
+    if (s->wpa.install) wpa_install(&s->wpa);                     /* after message 4: until it arrives, the access point has only the old key */
     if (s->state == STA_KEYS && s->wpa.up) enter(s, STA_UP);
 }
 

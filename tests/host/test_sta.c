@@ -8,8 +8,13 @@
 #include "sta.h"
 #include "wpa_crypto_fake.h"
 
-static uint8_t sent[1024]; static size_t sent_len; static int count;
+static uint8_t sent[STA_FRAME_MAX]; static size_t sent_len; static int count;
 void sta_tx(const uint8_t *f, size_t n) { memcpy(sent, f, n); sent_len = n; count++; }
+static char list[200];
+void sta_found(const uint8_t *ssid, size_t n, const uint8_t bssid[6], int channel, const char *security)
+{
+    snprintf(list + strlen(list), sizeof list - strlen(list), "%.*s/%d/%d/%s ", (int)n, (const char *)ssid, bssid[5], channel, security);
+}
 
 #define ME 0x02, 0, 0, 0, 0, 1
 #define AP 0x02, 0, 0, 0, 0, 9
@@ -34,7 +39,7 @@ static size_t seq_no;
 
 static void from_ap_data(const uint8_t *body, size_t n, int fc1, const uint8_t *tk, uint8_t pn, int group, int key_id)
 {
-    uint8_t f[700] = { 0x08, 2 | fc1 }; static const uint8_t all[6] = { ALL };
+    uint8_t f[STA_FRAME_MAX] = { 0x08, 2 | fc1 }; static const uint8_t all[6] = { ALL };
     memcpy(f + 4, group ? all : me, 6); memcpy(f + 10, ap, 6); memcpy(f + 16, ap, 6); seq_no++; f[22] = seq_no << 4; f[23] = seq_no >> 4;
     if (!tk) { memcpy(f + 24, body, n); last_len = sta_rx(&s, f, 24 + n, eth); return; }
     uint8_t p[6] = { 0, 0, 0, 0, 0, pn }; memcpy(f + 32, body, n);
@@ -107,6 +112,24 @@ static void wpa_tests(void)
     key_frame(0x13ca, 3, kd, n, ap_ptk, NULL, 0); assert(!answered());                              /* replay counter not above the last */
     n = wrap(kd, NULL, 0, 2, 0x66);
     key_frame(0x1382, 4, kd, n, ap_ptk, ap_ptk + 32, 9); assert(answered() == 1 && sent[1] == 0x41 && s.wpa.gtk[0] == 0x66 && s.wpa.gtk_id == 2);   /* group key change */
+
+    /* the access point changes the pairwise key (12.7.6): messages 1 to 4 go under the old one, data after message 4 under the new one */
+    uint8_t old[48]; memcpy(old, ap_ptk, 48); memset(anonce, 8, 32);
+    key_frame(0x8a, 5, NULL, 0, NULL, old + 32, 10); assert(answered() == 1 && sent[1] == 0x41);
+    memcpy(ap_ptk, s.wpa.next_ptk, 48); assert(memcmp(old, ap_ptk, 48) && !memcmp(s.wpa.ptk, old, 48));
+    n = wrap(kd, rsne, 22, 1, 0x77);
+    key_frame(0x13ca, 6, kd, n, ap_ptk, old + 32, 11); assert(answered() == 1 && sent[1] == 0x41 && s.state == STA_UP);
+    size_t pn_len; uint8_t *clear = ccmp_decrypt(old + 32, sent, sent + 24, sent_len - 24, &pn_len, false);
+    assert(clear && clear[8 + 5] == 3 && clear[8 + 6] == 0x0a); free(clear);                         /* message 4, readable with the old key */
+    assert(!sta_send_eth(&s, out, sizeof out) && sent[24] == 1); answered();                        /* data: new key, counter from 1 */
+    clear = ccmp_decrypt(ap_ptk + 32, sent, sent + 24, sent_len - 24, &pn_len, false); assert(clear && pn_len == 10); free(clear);
+    from_ap_data(b, 10, 0x40, ap_ptk + 32, 1, 0, 0); assert(last_len == 16);
+    from_ap_data(b, 10, 0x40, old + 32, 12, 0, 0); assert(!last_len);
+
+    static uint8_t big[8 + STA_MTU] = { BODY }, big_eth[14 + STA_MTU] = { 2, 0, 0, 0, 0, 5, ME, 8, 0 };     /* 1500-byte packets */
+    from_ap_data(big, sizeof big, 0x40, ap_ptk + 32, 2, 0, 0); assert(last_len == 14 + STA_MTU);
+    assert(!sta_send_eth(&s, big_eth, sizeof big_eth) && sent_len == 24 + 8 + 8 + STA_MTU + 8); answered();
+
     for (size_t cut = 0; cut < 107; cut++) from_ap_data(b, cut < 64 ? cut : 64, 0, NULL, 0, 0, 0);
     uint8_t bad[130] = { 0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e, 2, 3, 0, 95, 2, 0x13, 0xca }; bad[8 + 97] = 0xff;       /* key data longer than the frame */
     from_ap_data(bad, 107, 0, NULL, 0, 0, 0); assert(!answered());
@@ -151,6 +174,21 @@ int main(void)
     sta_init(&s, me, "ab", NULL); BEACON(1, 2);                /* silent access point: back to scanning after ten tries */
     for (int i = 0; i < 12; i++) sta_tick(&s, 5000 + 200 * i);
     assert(s.state == STA_SCAN);
+
+    sta_init(&s, me, "", NULL); sta_tick(&s, 1000);            /* scan only */
+    static const uint8_t wildcard[] = { 0x40, 0, 0, 0, ALL, ME, ALL, 0, 0, 0, 0, 1, 4, 0x82, 0x84, 0x8b, 0x96 };
+    assert(sent_len == sizeof wildcard && !memcmp(sent, wildcard, sizeof wildcard));
+#define NET(b6, cap, ...) RX(0x80, 0, 0, 0, ALL, 2, 0, 0, 0, 0, b6, 2, 0, 0, 0, 0, b6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, cap, 0, __VA_ARGS__)
+    NET(9, 1, 0, 2, 'a', 'b', 3, 1, 6); NET(9, 1, 0, 2, 'a', 'b', 3, 1, 6);
+    NET(8, 0x11, 0, 1, 'c', 0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0);
+    NET(7, 0x11, 0, 0); NET(6, 1, 0, 40, 'x'); NET(5, 1, 0, 33, ALL, ALL, ALL, ALL, ALL, 1, 2, 3); NET(4, 0, 0, 1, 'i');   /* WEP or WPA1; a bad length; a name of 33; no access point */
+    assert(!strcmp(list, "ab/9/6/open c/8/0/WPA2 /7/0/other ") && s.state == STA_SCAN);
+
+    join();                                                     /* 1500-byte packets on an open network; one byte more is refused */
+    static uint8_t f[24 + 8 + STA_MTU] = { 0x08, 2, 0, 0, ME, AP, 2, 0, 0, 0, 0, 5, 0x30, 0, BODY };
+    assert(sta_rx(&s, f, sizeof f, eth) == 14 + STA_MTU);
+    static uint8_t e[14 + STA_MTU + 1] = { 2, 0, 0, 0, 0, 5, ME, 8, 0 };
+    assert(!sta_send_eth(&s, e, 14 + STA_MTU) && sent_len == sizeof f && sta_send_eth(&s, e, sizeof e) == -1);
     wpa_tests();
     printf("sta: all passed\n");
 }

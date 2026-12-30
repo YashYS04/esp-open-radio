@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright 2026 The esp-open-radio contributors */
 /* ESP32-C6: our own Wi-Fi MAC joins an open or WPA2 network, gets an address by DHCP (lwIP) and pings the gateway.
- * Console, one command per line: j SSID [PASSWORD] (join; the channel is fixed at build time) | r ADDR N (read words, hex) | w ADDR VALUE (hex).  A status line every second. */
+ * Built with an empty name (-DOPENWIFI_SSID=\"\"), or after the command j alone, it only lists the networks in range.
+ * Console, one command per line: j [SSID [PASSWORD]] (join; the channel is fixed at build time) | r ADDR N (read words, hex) | w ADDR VALUE (hex).  A status line every second. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +39,11 @@ static bool pinging;
 
 void wpa_random(uint8_t *p, size_t n) { esp_fill_random(p, n); }
 void sta_tx(const uint8_t *f, size_t n) { radio_tx(f, n); }
+void sta_found(const uint8_t *ssid, size_t n, const uint8_t bssid[6], int channel, const char *security)
+{
+    char name[33]; for (size_t i = 0; i < n; i++) name[i] = ssid[i] < ' ' || ssid[i] > '~' ? '?' : ssid[i];
+    name[n] = 0; printf("NET " MACSTR " channel %d %s \"%s\"\n", MAC2STR(bssid), channel, security, name);
+}
 
 static err_t link_output(struct netif *n, struct pbuf *p)
 {
@@ -52,7 +58,7 @@ static err_t link_output(struct netif *n, struct pbuf *p)
 
 static err_t nif_init(struct netif *n)
 {
-    n->name[0] = 'o'; n->name[1] = 'w'; n->mtu = STA_MTU; n->hwaddr_len = 6; memcpy(n->hwaddr, sta.mac, 6);
+    n->name[0] = 'o'; n->name[1] = 'w'; n->mtu = RADIO_MTU; n->hwaddr_len = 6; memcpy(n->hwaddr, sta.mac, 6);
     n->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
     n->output = etharp_output; n->linkoutput = link_output;
     return ERR_OK;
@@ -79,7 +85,7 @@ static void command(char *l)
     char *end; uint32_t a = strtoul(l + 1, &end, 16), b = strtoul(end, NULL, 16);
     if (*l == 'r') { printf("R %08" PRIx32, a); for (uint32_t i = 0; i < b; i++) printf(" %08" PRIx32, *(volatile uint32_t *)(a + 4 * i)); printf("\n"); }
     else if (*l == 'w') { *(volatile uint32_t *)a = b; printf("W %08" PRIx32 " %08" PRIx32 "\n", a, *(volatile uint32_t *)a); }
-    else if (*l == 'j') { uint8_t m[6]; memcpy(m, sta.mac, 6); char *name = strtok(l + 1, " "), *pw = strtok(NULL, " "); if (!name) return; xSemaphoreTake(lock, portMAX_DELAY); sta_init(&sta, m, name, pw); xSemaphoreGive(lock); printf("J %s\n", name); }
+    else if (*l == 'j') { uint8_t m[6]; memcpy(m, sta.mac, 6); char *name = strtok(l + 1, " "), *pw = strtok(NULL, " "); xSemaphoreTake(lock, portMAX_DELAY); sta_init(&sta, m, name ? name : "", pw); xSemaphoreGive(lock); printf("J %s\n", sta.ssid_len ? name : "(scan)"); }
 }
 
 void app_main(void)
