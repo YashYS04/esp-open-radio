@@ -29,6 +29,6 @@ build station      "$ex/getting_started/station" 'CONFIG_ESP_WIFI_SSID="openradi
 build station_open "$ex/getting_started/station" 'CONFIG_ESP_WIFI_SSID="openradio"' 'CONFIG_ESP_WIFI_PASSWORD=""' \
     CONFIG_ESP_WIFI_AUTH_OPEN=y
 build softap       "$ex/getting_started/softAP"  'CONFIG_ESP_WIFI_SSID="openradio-ap"' 'CONFIG_ESP_WIFI_PASSWORD="openradio-pass"' \
-    CONFIG_ESP_WIFI_CHANNEL=1
+    CONFIG_ESP_WIFI_CHANNEL=1 CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n   # WPA2 only: with WPA3 on offer the scripted station takes it, and AP-4 and AP-5 judge WPA2
 build scan         "$ex/scan"
 git -C "$IDF_PATH" describe --tags --always > "$out/IDF_VERSION"
