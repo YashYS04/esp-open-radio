@@ -137,3 +137,8 @@ To run it locally (ESP-IDF v5.4.4 activated, the latest `sim` installed and logg
 The simulator needs an account. GitHub gives no secrets to pull requests from
 forks, so on those only the host tests run until a maintainer has reviewed the
 change and pushed it to a `sim/<name>` branch.
+
+**Wi-Fi is the exception.** For a fork, CI builds the station's images without secrets, and `fork-wifi.yml` then runs
+`main`'s tests on them and reports on the pull request. It uses the pull request's `docs/simulator.md` but not its
+changes to the tests: those need a `sim/<name>` branch. The open rows are in
+[`fw/openwifi/README.md`](fw/openwifi/README.md#goalposts-what-a-pull-request-is-judged-by).
